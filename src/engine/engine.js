@@ -28,7 +28,7 @@ import {
   PASSIVE_NODE_MAP,
   TREE_KEYS, TREE_NAMES, TREE_ICONS, TREE_COLORS,
   NODE_RARITY, RARITY_COLOR,
-  NODE_POSITIONS, TREE_BOUNDS,
+  NODE_POSITIONS, TREE_BOUNDS, TREE_CENTERS, TREE_DEPTH, ringRadius,
   loadMetaState,
   saveMetaState,
   computeSkillMods,
@@ -1166,14 +1166,15 @@ export async function initEngine() {
   let poeDragOY = 0;
   let poeDragMoved = false;
 
-  // Node visual radius by rarity
-  function poeNodeRadius(rarity) {
+  // Node visual radius by rarity (world units)
+  function poeNodeRadius(rarity, isRoot = false) {
+    if (isRoot) return 34;
     switch (rarity) {
-      case "legendary": return 20;
-      case "epic":      return 17;
-      case "rare":      return 14;
-      case "uncommon":  return 11;
-      default:          return 9;
+      case "legendary": return 27;
+      case "epic":      return 22;
+      case "rare":      return 19;
+      case "uncommon":  return 16;
+      default:          return 14;
     }
   }
 
@@ -1188,147 +1189,531 @@ export async function initEngine() {
     for (const nd of getTreeNodes(poeActiveTree)) {
       const pos = NODE_POSITIONS.get(nd.id);
       if (!pos) continue;
-      const r  = poeNodeRadius(nd.rarity) + 10;
+      const r  = poeNodeRadius(nd.rarity, !nd.parent) + 6 / Math.max(0.3, poeScale);
       const d2 = (wx - pos.x) ** 2 + (wy - pos.y) ** 2;
       if (d2 < r * r && d2 < bestD2) { bestD2 = d2; best = nd; }
     }
     return best;
   }
 
+  // ── 스킬 아이콘 (벡터) ─────────────────────────────────────────────────
+  function nodePrimaryKind(nd) {
+    const e = nd.eff;
+    if (!e) return "";
+    return e.kind === "MULTI" ? (e.effects[0]?.kind ?? "") : e.kind;
+  }
+
+  // s = 아이콘 반경. fill = 채움색, line = 외곽선색
+  function drawSkillIcon(g, kind, s, fill, line) {
+    g.save();
+    g.lineJoin = "round"; g.lineCap = "round";
+    g.fillStyle = fill; g.strokeStyle = line; g.lineWidth = Math.max(1, s * 0.11);
+    const fs = () => { g.fill(); g.stroke(); };
+    switch (kind) {
+      case "DMG_PCT": { // 검
+        g.rotate(Math.PI / 4);
+        g.beginPath();
+        g.moveTo(0, -s * 1.02); g.lineTo(s * 0.17, -s * 0.78); g.lineTo(s * 0.17, s * 0.30);
+        g.lineTo(-s * 0.17, s * 0.30); g.lineTo(-s * 0.17, -s * 0.78); g.closePath(); fs();
+        g.beginPath(); g.rect(-s * 0.48, s * 0.30, s * 0.96, s * 0.16); fs();
+        g.beginPath(); g.rect(-s * 0.09, s * 0.46, s * 0.18, s * 0.38); fs();
+        g.beginPath(); g.arc(0, s * 0.92, s * 0.13, 0, Math.PI * 2); fs();
+        break;
+      }
+      case "BOSS_DMG_PCT": { // 왕관
+        g.beginPath();
+        g.moveTo(-s * 0.85, s * 0.45); g.lineTo(-s * 0.85, -s * 0.35); g.lineTo(-s * 0.42, s * 0.05);
+        g.lineTo(0, -s * 0.70); g.lineTo(s * 0.42, s * 0.05); g.lineTo(s * 0.85, -s * 0.35);
+        g.lineTo(s * 0.85, s * 0.45); g.closePath(); fs();
+        g.beginPath(); g.rect(-s * 0.85, s * 0.45, s * 1.7, s * 0.24); fs();
+        for (const [px, py] of [[-s * 0.85, -s * 0.42], [0, -s * 0.80], [s * 0.85, -s * 0.42]]) {
+          g.beginPath(); g.arc(px, py, s * 0.12, 0, Math.PI * 2); fs();
+        }
+        break;
+      }
+      case "ELITE_DMG_PCT": { // 별
+        g.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? s * 0.40 : s * 0.95;
+          g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        g.closePath(); fs();
+        break;
+      }
+      case "EXECUTE_DMG_PCT": { // 해골
+        g.beginPath(); g.arc(0, -s * 0.15, s * 0.68, Math.PI * 0.82, Math.PI * 2.18);
+        g.lineTo(s * 0.36, s * 0.70); g.lineTo(-s * 0.36, s * 0.70); g.closePath(); fs();
+        g.fillStyle = line;
+        g.beginPath(); g.ellipse(-s * 0.26, -s * 0.12, s * 0.17, s * 0.20, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.ellipse(s * 0.26, -s * 0.12, s * 0.17, s * 0.20, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.moveTo(0, s * 0.12); g.lineTo(-s * 0.09, s * 0.30); g.lineTo(s * 0.09, s * 0.30); g.closePath(); g.fill();
+        g.lineWidth = Math.max(1, s * 0.08);
+        for (const tx of [-s * 0.16, 0, s * 0.16]) { g.beginPath(); g.moveTo(tx, s * 0.48); g.lineTo(tx, s * 0.70); g.stroke(); }
+        break;
+      }
+      case "PRESSURE_DMG_PCT": { // 전진 화살촉 2겹
+        for (const off of [-s * 0.38, s * 0.22]) {
+          g.beginPath();
+          g.moveTo(-s * 0.70, off + s * 0.42); g.lineTo(0, off - s * 0.30); g.lineTo(s * 0.70, off + s * 0.42);
+          g.lineTo(s * 0.70, off + s * 0.70); g.lineTo(0, off + s * 0.02); g.lineTo(-s * 0.70, off + s * 0.70);
+          g.closePath(); fs();
+        }
+        break;
+      }
+      case "HOT_ASPD_ADD": { // 번개
+        g.beginPath();
+        g.moveTo(s * 0.22, -s * 0.98); g.lineTo(-s * 0.55, s * 0.12); g.lineTo(-s * 0.04, s * 0.12);
+        g.lineTo(-s * 0.26, s * 0.98); g.lineTo(s * 0.58, -s * 0.18); g.lineTo(s * 0.06, -s * 0.18);
+        g.closePath(); fs();
+        break;
+      }
+      case "HOT_CRIT_ADD": { // 불꽃
+        g.beginPath();
+        g.moveTo(0, -s * 0.98);
+        g.bezierCurveTo(s * 0.35, -s * 0.50, s * 0.78, -s * 0.15, s * 0.62, s * 0.38);
+        g.bezierCurveTo(s * 0.50, s * 0.80, s * 0.15, s * 0.95, 0, s * 0.95);
+        g.bezierCurveTo(-s * 0.15, s * 0.95, -s * 0.55, s * 0.80, -s * 0.62, s * 0.38);
+        g.bezierCurveTo(-s * 0.72, -s * 0.05, -s * 0.30, -s * 0.20, -s * 0.18, -s * 0.55);
+        g.bezierCurveTo(-s * 0.05, -s * 0.30, s * 0.05, -s * 0.55, 0, -s * 0.98);
+        g.closePath(); fs();
+        g.fillStyle = line; g.globalAlpha *= 0.55;
+        g.beginPath(); g.ellipse(0, s * 0.48, s * 0.22, s * 0.32, 0, 0, Math.PI * 2); g.fill();
+        break;
+      }
+      case "CD_REDUCE_PCT": { // 모래시계
+        g.beginPath();
+        g.moveTo(-s * 0.55, -s * 0.78); g.lineTo(s * 0.55, -s * 0.78); g.lineTo(s * 0.08, 0);
+        g.lineTo(s * 0.55, s * 0.78); g.lineTo(-s * 0.55, s * 0.78); g.lineTo(-s * 0.08, 0); g.closePath(); fs();
+        g.beginPath(); g.rect(-s * 0.72, -s * 0.96, s * 1.44, s * 0.18); fs();
+        g.beginPath(); g.rect(-s * 0.72, s * 0.78, s * 1.44, s * 0.18); fs();
+        g.fillStyle = line;
+        g.beginPath(); g.moveTo(-s * 0.30, s * 0.70); g.lineTo(s * 0.30, s * 0.70); g.lineTo(0, s * 0.32); g.closePath(); g.fill();
+        break;
+      }
+      case "CRIT_CHANCE_ADD": { // 과녁
+        g.lineWidth = Math.max(1.2, s * 0.17);
+        g.strokeStyle = fill;
+        g.beginPath(); g.arc(0, 0, s * 0.66, 0, Math.PI * 2); g.stroke();
+        for (let i = 0; i < 4; i++) {
+          const a = i * Math.PI / 2;
+          g.beginPath(); g.moveTo(Math.cos(a) * s * 0.42, Math.sin(a) * s * 0.42); g.lineTo(Math.cos(a) * s * 0.98, Math.sin(a) * s * 0.98); g.stroke();
+        }
+        g.beginPath(); g.arc(0, 0, s * 0.18, 0, Math.PI * 2); g.fillStyle = fill; g.fill();
+        break;
+      }
+      case "CRIT_MULT_ADD": { // 폭발
+        g.beginPath();
+        for (let i = 0; i < 16; i++) {
+          const a = i * Math.PI / 8, rr = i % 2 ? s * 0.42 : (i % 4 ? s * 0.78 : s * 1.0);
+          g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        g.closePath(); fs();
+        g.fillStyle = line; g.globalAlpha *= 0.5;
+        g.beginPath(); g.arc(0, 0, s * 0.22, 0, Math.PI * 2); g.fill();
+        break;
+      }
+      case "MULTI_HIT_CHANCE": { // 화살 3발
+        for (const a of [-0.42, 0, 0.42]) {
+          g.save(); g.rotate(a);
+          g.lineWidth = Math.max(1.2, s * 0.13); g.strokeStyle = fill;
+          g.beginPath(); g.moveTo(0, s * 0.90); g.lineTo(0, -s * 0.55); g.stroke();
+          g.beginPath(); g.moveTo(0, -s * 0.98); g.lineTo(s * 0.20, -s * 0.55); g.lineTo(-s * 0.20, -s * 0.55); g.closePath();
+          g.fillStyle = fill; g.fill();
+          g.restore();
+        }
+        break;
+      }
+      case "PEN_ADD": { // 방패를 꿰뚫는 화살
+        g.beginPath();
+        g.moveTo(-s * 0.55, -s * 0.55); g.lineTo(s * 0.55, -s * 0.55); g.lineTo(s * 0.55, s * 0.05);
+        g.quadraticCurveTo(s * 0.50, s * 0.62, 0, s * 0.85); g.quadraticCurveTo(-s * 0.50, s * 0.62, -s * 0.55, s * 0.05);
+        g.closePath(); g.globalAlpha *= 0.55; fs(); g.globalAlpha /= 0.55;
+        g.save(); g.rotate(-Math.PI / 4);
+        g.lineWidth = Math.max(1.2, s * 0.15); g.strokeStyle = fill;
+        g.beginPath(); g.moveTo(0, s * 1.05); g.lineTo(0, -s * 0.70); g.stroke();
+        g.beginPath(); g.moveTo(0, -s * 1.08); g.lineTo(s * 0.24, -s * 0.66); g.lineTo(-s * 0.24, -s * 0.66); g.closePath();
+        g.fillStyle = fill; g.fill(); g.strokeStyle = line; g.lineWidth = Math.max(1, s * 0.08); g.stroke();
+        g.restore();
+        break;
+      }
+      case "RARITY_UP_ADD": { // 보석
+        g.beginPath();
+        g.moveTo(-s * 0.85, -s * 0.25); g.lineTo(-s * 0.45, -s * 0.70); g.lineTo(s * 0.45, -s * 0.70);
+        g.lineTo(s * 0.85, -s * 0.25); g.lineTo(0, s * 0.92); g.closePath(); fs();
+        g.lineWidth = Math.max(0.8, s * 0.07);
+        g.beginPath(); g.moveTo(-s * 0.85, -s * 0.25); g.lineTo(s * 0.85, -s * 0.25);
+        g.moveTo(-s * 0.30, -s * 0.25); g.lineTo(0, s * 0.92); g.lineTo(s * 0.30, -s * 0.25);
+        g.moveTo(-s * 0.45, -s * 0.70); g.lineTo(-s * 0.30, -s * 0.25); g.moveTo(s * 0.45, -s * 0.70); g.lineTo(s * 0.30, -s * 0.25);
+        g.stroke();
+        break;
+      }
+      case "START_COMMON_ADD": case "START_RARE_ADD": case "REROLL_REFUND_CHANCE": { // 금화 더미
+        for (const [cx, cy] of [[-s * 0.32, s * 0.28], [s * 0.34, s * 0.30], [0, -s * 0.22]]) {
+          g.beginPath(); g.arc(cx, cy, s * 0.48, 0, Math.PI * 2); fs();
+          g.beginPath(); g.arc(cx, cy, s * 0.28, 0, Math.PI * 2); g.stroke();
+        }
+        break;
+      }
+      case "BOSS_EXTRA_LEGEND_CHANCE": case "MYTHIC_JACKPOT_CHANCE": default: { // 주사위
+        const k = s * 0.74;
+        g.beginPath();
+        if (g.roundRect) g.roundRect(-k, -k, k * 2, k * 2, k * 0.35); else g.rect(-k, -k, k * 2, k * 2);
+        fs();
+        g.fillStyle = line;
+        for (const [px, py] of [[-0.42, -0.42], [0.42, -0.42], [0, 0], [-0.42, 0.42], [0.42, 0.42]]) {
+          g.beginPath(); g.arc(px * k, py * k, k * 0.15, 0, Math.PI * 2); g.fill();
+        }
+        break;
+      }
+    }
+    g.restore();
+  }
+
+  // 등급별 테두리 금속 색 [밝은, 어두운]
+  const NODE_METAL = {
+    common:    ["#8b8f96", "#3c3f45"],
+    uncommon:  ["#d59a5c", "#5e3a1b"],
+    rare:      ["#eef3fa", "#6c7787"],
+    epic:      ["#e7b6ff", "#5b2a78"],
+    legendary: ["#ffe9a0", "#8a5a12"],
+  };
+
+  // 별가루 (월드 좌표, 트리별 고정 시드)
+  const _poeDust = new Map();
+  function poeDust(tk, R) {
+    if (_poeDust.has(tk)) return _poeDust.get(tk);
+    let sd = 1234 + tk.charCodeAt(0) * 97 + tk.charCodeAt(1) * 13;
+    const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+    const out = [];
+    for (let i = 0; i < 260; i++) {
+      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * R * 1.15;
+      out.push({ x: Math.cos(a) * d, y: Math.sin(a) * d, s: 0.6 + rnd() * 1.6, o: 0.15 + rnd() * 0.45, ph: rnd() * 6.28 });
+    }
+    _poeDust.set(tk, out);
+    return out;
+  }
+
+  function linkCurve(c, p, q) {
+    // 부모→자식: 바깥으로 뻗는 부드러운 곡선 (방사형 배치 기준)
+    const ctr = TREE_CENTERS.get(poeActiveTree) ?? { x: 0, y: 0 };
+    const mid = (p.rad + q.rad) / 2;
+    c.moveTo(p.x, p.y);
+    if (!p.rad) { c.lineTo(q.x, q.y); return; }
+    c.bezierCurveTo(
+      ctr.x + Math.cos(p.a) * mid, ctr.y + Math.sin(p.a) * mid,
+      ctr.x + Math.cos(q.a) * mid, ctr.y + Math.sin(q.a) * mid,
+      q.x, q.y);
+  }
+
   function drawPoeTree() {
     if (!poeCanvas || !poeCtx) return;
     const c   = poeCtx;
     const dpr = window.devicePixelRatio || 1;
-    const W   = poeCanvas.width;
-    const H   = poeCanvas.height;
+    const W   = poeCanvas.width / dpr;
+    const H   = poeCanvas.height / dpr;
+    const now = performance.now() / 1000;
 
-    c.clearRect(0, 0, W, H);
-    c.fillStyle = "#060a14";
-    c.fillRect(0, 0, W, H);
+    const tk      = poeActiveTree;
+    const treeCol = TREE_COLORS[tk] ?? "#fff";
+    const tRGB    = hexToRgbStr(treeCol);
+    const tDark   = tRGB.split(",").map(v => Math.round(+v * 0.42)).join(",");
+    const nodes   = getTreeNodes(tk);
+    const ctr     = TREE_CENTERS.get(tk) ?? { x: 0, y: 0 };
+    const maxD    = TREE_DEPTH.get(tk) ?? 6;
+    const Rmax    = ringRadius(maxD);
 
     c.save();
-    c.scale(dpr, dpr);
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // ── 배경: 어두운 석판 + 중심 빛 ───────────────────────────────────
+    const sc = { x: poeOffX + ctr.x * poeScale, y: poeOffY + ctr.y * poeScale };
+    const bg = c.createRadialGradient(sc.x, sc.y, 0, sc.x, sc.y, Math.max(W, H) * 0.85);
+    bg.addColorStop(0, "#2b2219");
+    bg.addColorStop(0.45, "#17120d");
+    bg.addColorStop(1, "#080605");
+    c.fillStyle = bg;
+    c.fillRect(0, 0, W, H);
+    const halo = c.createRadialGradient(sc.x, sc.y, 0, sc.x, sc.y, (Rmax + 40) * poeScale);
+    halo.addColorStop(0, `rgba(${tRGB},0.16)`);
+    halo.addColorStop(0.5, `rgba(${tRGB},0.05)`);
+    halo.addColorStop(1, `rgba(${tRGB},0)`);
+    c.fillStyle = halo;
+    c.fillRect(0, 0, W, H);
+
     c.translate(poeOffX, poeOffY);
     c.scale(poeScale, poeScale);
+    const px1 = 1 / poeScale; // 화면 1px
 
-    const treeCol = TREE_COLORS[poeActiveTree] ?? "#fff";
-    const nodes   = getTreeNodes(poeActiveTree);
+    // 별가루
+    for (const d of poeDust(tk, Rmax + 60)) {
+      const tw = 0.6 + 0.4 * Math.sin(now * 1.3 + d.ph);
+      c.fillStyle = `rgba(255,236,190,${(d.o * tw).toFixed(3)})`;
+      c.fillRect(ctr.x + d.x, ctr.y + d.y, d.s * px1 * 1.4, d.s * px1 * 1.4);
+    }
 
-    // ── Connections (parent → child) ───────────────────────────────────
-    for (const nd of nodes) {
-      if (!nd.parent) continue;
-      const pPos = NODE_POSITIONS.get(nd.parent);
-      const cPos = NODE_POSITIONS.get(nd.id);
-      if (!pPos || !cPos) continue;
-      const parentLv = getLevel(meta, nd.parent);
-      const childLv  = getLevel(meta, nd.id);
-      const lit = parentLv > 0 && childLv > 0;
-      const avail = parentLv > 0 && childLv === 0;
+    // 궤도 링 (깊이별)
+    c.save();
+    for (let dpt = 1; dpt <= maxD; dpt++) {
       c.beginPath();
-      c.moveTo(pPos.x, pPos.y);
-      c.lineTo(cPos.x, cPos.y);
-      c.strokeStyle = lit   ? treeCol + "80"
-                    : avail ? treeCol + "30"
-                    : "rgba(255,255,255,0.08)";
-      c.lineWidth = lit ? 2 : 1;
+      c.arc(ctr.x, ctr.y, ringRadius(dpt), 0, Math.PI * 2);
+      c.strokeStyle = `rgba(${tRGB},${dpt === maxD ? 0.16 : 0.08})`;
+      c.lineWidth = (dpt === maxD ? 2 : 1.2) * px1;
+      c.setLineDash([2 * px1, 9 * px1]);
       c.stroke();
     }
+    c.setLineDash([]);
+    // 바깥 룬 고리
+    const outer = Rmax + 34;
+    c.beginPath(); c.arc(ctr.x, ctr.y, outer, 0, Math.PI * 2);
+    c.strokeStyle = "rgba(230,190,90,0.22)"; c.lineWidth = 1.5 * px1; c.stroke();
+    c.beginPath(); c.arc(ctr.x, ctr.y, outer + 10, 0, Math.PI * 2);
+    c.strokeStyle = "rgba(230,190,90,0.12)"; c.lineWidth = 1 * px1; c.stroke();
+    for (let i = 0; i < 72; i++) {
+      const a = i * Math.PI / 36 + now * 0.01;
+      const l = i % 6 === 0 ? 10 : 4;
+      c.beginPath();
+      c.moveTo(ctr.x + Math.cos(a) * outer, ctr.y + Math.sin(a) * outer);
+      c.lineTo(ctr.x + Math.cos(a) * (outer + l), ctr.y + Math.sin(a) * (outer + l));
+      c.strokeStyle = i % 6 === 0 ? "rgba(230,190,90,0.35)" : "rgba(230,190,90,0.16)";
+      c.lineWidth = 1.2 * px1; c.stroke();
+    }
+    // 중심 마법진
+    c.save();
+    c.translate(ctr.x, ctr.y);
+    c.rotate(now * 0.05);
+    c.strokeStyle = `rgba(${tRGB},0.22)`; c.lineWidth = 1.2 * px1;
+    c.beginPath(); c.arc(0, 0, 64, 0, Math.PI * 2); c.stroke();
+    c.beginPath();
+    for (let i = 0; i <= 6; i++) {
+      const a = i * Math.PI * 2 / 6 * 2 - Math.PI / 2; // 육망성(두 번 돌기)
+      c.lineTo(Math.cos(a) * 64, Math.sin(a) * 64);
+    }
+    c.stroke();
+    c.restore();
+    c.restore();
 
-    // ── Nodes ──────────────────────────────────────────────────────────
+    // ── 연결선 ─────────────────────────────────────────────────────────
+    const lit = [], avl = [], lck = [];
     for (const nd of nodes) {
-      const pos  = NODE_POSITIONS.get(nd.id);
-      if (!pos) continue;
-      const { x, y } = pos;
-      const lv    = getLevel(meta, nd.id);
-      const r     = poeNodeRadius(nd.rarity);
-      const col   = RARITY_COLOR[nd.rarity] ?? "#fff";
-      const chk   = canLevelUp(meta, nd.id);
-      const avail = chk.ok;
-      const hover = poeHoverNode?.id === nd.id;
-      const sel   = poeSelNode?.id === nd.id;
-      const isRoot= !nd.parent;
-
-      // glow
-      if (lv > 0 || hover || sel) {
-        const gr = c.createRadialGradient(x, y, r * 0.4, x, y, r + 12);
-        gr.addColorStop(0, col + (sel ? "66" : lv > 0 ? "44" : "22"));
-        gr.addColorStop(1, "transparent");
-        c.beginPath();
-        c.arc(x, y, r + 12, 0, Math.PI * 2);
-        c.fillStyle = gr;
-        c.fill();
-      }
-
-      // Legendary: diamond  |  others: circle
-      if (nd.rarity === "legendary") {
-        c.save();
-        c.translate(x, y);
-        c.rotate(Math.PI / 4);
-        const s = r * 1.3;
-        c.beginPath();
-        c.rect(-s, -s, s * 2, s * 2);
-        c.fillStyle = lv > 0 ? col + "cc" : avail ? col + "22" : "rgba(12,18,34,0.96)";
-        c.fill();
-        c.strokeStyle = lv > 0 ? col : avail ? col + "aa" : "rgba(255,255,255,0.22)";
-        c.lineWidth = sel ? 3 : 2;
-        c.stroke();
-        c.restore();
-      } else {
-        c.beginPath();
-        c.arc(x, y, r, 0, Math.PI * 2);
-        c.fillStyle = lv > 0 ? col + "cc" : avail ? col + "25" : "rgba(10,16,30,0.95)";
-        c.fill();
-        // rarity ring
-        c.strokeStyle = lv > 0 ? col : avail ? col + "99" : "rgba(255,255,255,0.18)";
-        c.lineWidth = sel ? 3 : (nd.rarity === "epic" ? 2.5 : 1.8);
-        c.stroke();
-      }
-
-      // level indicator inside node
-      if (lv > 0) {
-        c.save();
-        const fs = Math.max(7, r * 0.70);
-        c.font = `bold ${fs}px sans-serif`;
-        c.textAlign = "center";
-        c.textBaseline = "middle";
-        c.fillStyle = lv >= nd.maxLevel ? "#ffd43b" : "rgba(0,0,0,0.85)";
-        c.fillText(lv, x, y);
-        c.restore();
-      } else {
-        // glyph when not yet purchased
-        c.save();
-        c.font = `${Math.max(8, r * 0.82)}px sans-serif`;
-        c.textAlign = "center";
-        c.textBaseline = "middle";
-        c.fillStyle = avail ? col + "cc" : "rgba(255,255,255,0.20)";
-        c.fillText(nd.glyph, x, y);
-        c.restore();
-      }
-
-      // max-level crown glow
-      if (lv >= nd.maxLevel) {
-        c.beginPath();
-        c.arc(x, y, r + 3, 0, Math.PI * 2);
-        c.strokeStyle = "#ffd43b";
-        c.lineWidth = 1.5;
-        c.setLineDash([3, 3]);
-        c.stroke();
-        c.setLineDash([]);
-      }
-
-      // selected ring
-      if (sel) {
-        c.beginPath();
-        c.arc(x, y, r + 6, 0, Math.PI * 2);
-        c.strokeStyle = "rgba(255,255,255,0.75)";
-        c.lineWidth = 2;
-        c.setLineDash([4, 3]);
-        c.stroke();
-        c.setLineDash([]);
-      }
+      if (!nd.parent) continue;
+      const p = NODE_POSITIONS.get(nd.parent), q = NODE_POSITIONS.get(nd.id);
+      if (!p || !q) continue;
+      const pl = getLevel(meta, nd.parent), cl = getLevel(meta, nd.id);
+      (pl > 0 && cl > 0 ? lit : pl > 0 ? avl : lck).push([p, q]);
+    }
+    const strokeLinks = (arr, w, style) => {
+      if (!arr.length) return;
+      c.beginPath();
+      for (const [p, q] of arr) linkCurve(c, p, q);
+      c.lineWidth = w; c.strokeStyle = style; c.stroke();
+    };
+    c.lineCap = "round";
+    const all = lit.concat(avl, lck);
+    strokeLinks(all, 11, "rgba(0,0,0,0.55)");    // 홈 그림자
+    strokeLinks(all, 7, "#3a2f24");               // 석재 홈
+    strokeLinks(all, 3.2, "#1a140f");             // 홈 안쪽
+    strokeLinks(avl, 3, `rgba(${tRGB},0.38)`);
+    if (lit.length) {
+      c.save();
+      c.globalCompositeOperation = "lighter";
+      strokeLinks(lit, 10, `rgba(${tRGB},0.16)`);
+      strokeLinks(lit, 4.2, `rgba(${tRGB},0.85)`);
+      c.setLineDash([3, 16]);
+      c.lineDashOffset = -now * 30;
+      strokeLinks(lit, 2.2, "rgba(255,246,214,0.9)");
+      c.setLineDash([]);
+      c.restore();
     }
 
+    // ── 노드 ───────────────────────────────────────────────────────────
+    const showNames = poeScale >= 0.45;
+    for (const nd of nodes) {
+      const pos = NODE_POSITIONS.get(nd.id);
+      if (!pos) continue;
+      const { x, y } = pos;
+      const isRoot = !nd.parent;
+      const lv    = getLevel(meta, nd.id);
+      const owned = lv > 0;
+      const isMax = lv >= nd.maxLevel;
+      const avail = canLevelUp(meta, nd.id).ok;
+      const reach = isRoot || getLevel(meta, nd.parent) > 0; // 부모 해금됨
+      const hover = poeHoverNode?.id === nd.id;
+      const sel   = poeSelNode?.id === nd.id;
+      const r     = poeNodeRadius(nd.rarity, isRoot) * (hover ? 1.08 : 1);
+      const metal = isRoot ? NODE_METAL.legendary : (NODE_METAL[nd.rarity] ?? NODE_METAL.common);
+      const rarCol= RARITY_COLOR[nd.rarity] ?? "#fff";
+
+      c.save();
+      c.translate(x, y);
+
+      // 외부 광채
+      if (owned || hover || sel) {
+        c.save();
+        c.globalCompositeOperation = "lighter";
+        const gr = c.createRadialGradient(0, 0, r * 0.6, 0, 0, r * 2.1);
+        const ga = sel ? 0.45 : owned ? (isMax ? 0.42 : 0.28) : 0.18;
+        gr.addColorStop(0, `rgba(${tRGB},${ga})`);
+        gr.addColorStop(1, `rgba(${tRGB},0)`);
+        c.fillStyle = gr;
+        c.beginPath(); c.arc(0, 0, r * 2.1, 0, Math.PI * 2); c.fill();
+        c.restore();
+      }
+      // 강화 가능: 맥동 링
+      if (avail && !isMax) {
+        const pulse = 0.5 + 0.5 * Math.sin(now * 3.2 + x * 0.01);
+        c.beginPath(); c.arc(0, 0, r + 5 + pulse * 3, 0, Math.PI * 2);
+        c.strokeStyle = `rgba(${tRGB},${(0.25 + pulse * 0.45).toFixed(3)})`;
+        c.lineWidth = 2; c.stroke();
+      }
+
+      // 그림자
+      c.fillStyle = "rgba(0,0,0,0.5)";
+      c.beginPath(); c.ellipse(0, r * 0.22, r * 1.12, r * 1.08, 0, 0, Math.PI * 2); c.fill();
+
+      // 받침판 (전설/루트: 4방향 별 / 영웅: 8각 가시)
+      const mg = c.createLinearGradient(0, -r * 1.5, 0, r * 1.5);
+      mg.addColorStop(0, metal[0]); mg.addColorStop(1, metal[1]);
+      if (nd.rarity === "legendary" || isRoot) {
+        c.save();
+        c.rotate(isRoot ? now * 0.08 : -Math.PI / 2);
+        c.beginPath();
+        const pts = 8;
+        for (let i = 0; i < pts * 2; i++) {
+          const a = i * Math.PI / pts;
+          const rr = i % 2 ? r * 1.05 : (i % 4 === 0 ? r * 1.62 : r * 1.32);
+          c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        c.closePath();
+        c.fillStyle = mg; c.fill();
+        c.strokeStyle = "rgba(40,24,6,0.9)"; c.lineWidth = 1.4; c.stroke();
+        c.restore();
+      } else if (nd.rarity === "epic") {
+        c.beginPath();
+        for (let i = 0; i < 16; i++) {
+          const a = i * Math.PI / 8 + Math.PI / 16, rr = i % 2 ? r * 1.04 : r * 1.28;
+          c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        c.closePath(); c.fillStyle = mg; c.fill();
+        c.strokeStyle = "rgba(30,10,40,0.9)"; c.lineWidth = 1.2; c.stroke();
+      }
+
+      // 금속 테두리
+      c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2);
+      c.fillStyle = mg; c.fill();
+      c.lineWidth = 1.4; c.strokeStyle = "rgba(0,0,0,0.8)"; c.stroke();
+      c.beginPath(); c.arc(0, 0, r - 1.6, Math.PI * 1.1, Math.PI * 1.9);
+      c.strokeStyle = "rgba(255,255,255,0.45)"; c.lineWidth = 1.2; c.stroke();
+      // 희귀 이상: 리벳
+      if (nd.rarity !== "common" && nd.rarity !== "uncommon") {
+        const n = isRoot ? 12 : nd.rarity === "rare" ? 4 : 8;
+        for (let i = 0; i < n; i++) {
+          const a = i * Math.PI * 2 / n + Math.PI / 4;
+          c.beginPath(); c.arc(Math.cos(a) * r * 0.86, Math.sin(a) * r * 0.86, Math.max(1, r * 0.055), 0, Math.PI * 2);
+          c.fillStyle = "rgba(20,12,4,0.85)"; c.fill();
+        }
+      }
+
+      // 안쪽 소켓
+      const ir = r * (isRoot ? 0.74 : 0.72);
+      const sg = c.createRadialGradient(0, -ir * 0.3, ir * 0.1, 0, 0, ir);
+      if (owned) {
+        sg.addColorStop(0, `rgba(${tRGB},0.95)`);
+        sg.addColorStop(0.7, `rgb(${tDark})`);
+        sg.addColorStop(1, "#120c08");
+      } else if (reach) {
+        sg.addColorStop(0, `rgba(${tRGB},0.30)`);
+        sg.addColorStop(1, "#0f0b08");
+      } else {
+        sg.addColorStop(0, "#2a231d");
+        sg.addColorStop(1, "#0b0806");
+      }
+      c.beginPath(); c.arc(0, 0, ir, 0, Math.PI * 2);
+      c.fillStyle = sg; c.fill();
+      c.lineWidth = 1.2; c.strokeStyle = "rgba(0,0,0,0.85)"; c.stroke();
+
+      // 아이콘
+      const kind = nodePrimaryKind(nd);
+      const iFill = owned ? "#fff4d6" : reach ? `rgba(${tRGB},0.85)` : "#5b5046";
+      const iLine = owned ? "rgba(40,20,0,0.85)" : "rgba(0,0,0,0.75)";
+      if (owned) { c.shadowColor = treeCol; c.shadowBlur = 8 * poeScale * dpr; }
+      drawSkillIcon(c, kind, ir * 0.74, iFill, iLine);
+      c.shadowBlur = 0;
+
+      // 잠금 상태: 어둡게
+      if (!owned && !reach) {
+        c.beginPath(); c.arc(0, 0, r + 0.5, 0, Math.PI * 2);
+        c.fillStyle = "rgba(8,6,4,0.45)"; c.fill();
+      }
+
+      // 레벨 진행 호
+      if (owned) {
+        const frac = lv / nd.maxLevel;
+        c.beginPath(); c.arc(0, 0, r + 3.2, 0, Math.PI * 2);
+        c.strokeStyle = "rgba(0,0,0,0.6)"; c.lineWidth = 3.6; c.stroke();
+        c.beginPath(); c.arc(0, 0, r + 3.2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+        c.strokeStyle = isMax ? "#ffd45c" : treeCol; c.lineWidth = 2.4; c.stroke();
+      }
+
+      // 선택 표시: 회전 점선 링
+      if (sel) {
+        c.save(); c.rotate(now * 0.8);
+        c.beginPath(); c.arc(0, 0, r + 9, 0, Math.PI * 2);
+        c.setLineDash([5, 4]);
+        c.strokeStyle = "rgba(255,240,200,0.9)"; c.lineWidth = 1.6; c.stroke();
+        c.restore();
+      }
+
+      // 레벨 배지
+      if (owned || isRoot) {
+        const txt = isMax ? "MAX" : `${lv}/${nd.maxLevel}`;
+        c.font = `bold 10px ${SERIF}`;
+        const tw = c.measureText(txt).width + 10;
+        const by = r + 6;
+        c.beginPath();
+        if (c.roundRect) c.roundRect(-tw / 2, by, tw, 14, 4); else c.rect(-tw / 2, by, tw, 14);
+        c.fillStyle = "rgba(20,14,9,0.92)"; c.fill();
+        c.strokeStyle = isMax ? "#e6be5a" : "rgba(230,190,90,0.55)"; c.lineWidth = 1; c.stroke();
+        c.fillStyle = isMax ? "#ffd45c" : "#f3e6c4";
+        c.textAlign = "center"; c.textBaseline = "middle";
+        c.fillText(txt, 0, by + 7.5);
+      }
+
+      // 이름 (루트/전설/영웅, 확대 시)
+      if ((showNames && (isRoot || nd.rarity === "legendary" || (nd.rarity === "epic" && poeScale >= 0.95))) || hover || sel) {
+        const ny = r + ((owned || isRoot) ? 30 : 16);
+        c.font = `${isRoot ? "bold 14px" : nd.rarity === "legendary" ? "bold 12px" : "11px"} ${SERIF}`;
+        c.textAlign = "center"; c.textBaseline = "middle";
+        c.lineWidth = 3; c.strokeStyle = "rgba(0,0,0,0.85)";
+        c.strokeText(nd.name, 0, ny);
+        c.fillStyle = isRoot ? "#ffe9a0" : owned ? rarCol : "rgba(243,230,196,0.62)";
+        c.fillText(nd.name, 0, ny);
+      }
+
+      c.restore();
+    }
+
+    // 화면 비네트
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const vg = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+    vg.addColorStop(0, "rgba(0,0,0,0)");
+    vg.addColorStop(1, "rgba(0,0,0,0.55)");
+    c.fillStyle = vg;
+    c.fillRect(0, 0, W, H);
+
     c.restore();
+    poeEnsureAnim();
+  }
+
+  // 트리 창이 열려 있는 동안만 ~30fps로 애니메이션
+  let _poeAnimReq = 0, _poeAnimLast = 0;
+  function poeEnsureAnim() {
+    if (_poeAnimReq) return;
+    _poeAnimReq = requestAnimationFrame(function tick(ts) {
+      _poeAnimReq = 0;
+      if (!skillOverlay || skillOverlay.classList.contains("hidden")) return;
+      if (ts - _poeAnimLast >= 33) { _poeAnimLast = ts; drawPoeTree(); }
+      else _poeAnimReq = requestAnimationFrame(tick);
+    });
   }
 
   // ── Floating node info panel ─────────────────────────────────────────────
@@ -1357,6 +1742,23 @@ export async function initEngine() {
     const val = eff.value * (lv || 1);
     const fmt = pct.includes(eff.kind) ? `${(val*100).toFixed(2)}%` : `+${val.toFixed(2)}`;
     return `${kindLabel} ${fmt}`;
+  }
+
+  function nodeIconDataURL(nd) {
+    const S = 64, cv = document.createElement("canvas");
+    cv.width = cv.height = S;
+    const g = cv.getContext("2d");
+    const col = TREE_COLORS[nd.tree] ?? "#e6be5a";
+    const metal = NODE_METAL[nd.rarity] ?? NODE_METAL.common;
+    const mg = g.createLinearGradient(0, 0, 0, S);
+    mg.addColorStop(0, metal[0]); mg.addColorStop(1, metal[1]);
+    g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2); g.fillStyle = mg; g.fill();
+    const sg = g.createRadialGradient(S / 2, S * 0.42, 2, S / 2, S / 2, S * 0.36);
+    sg.addColorStop(0, `rgba(${hexToRgbStr(col)},0.9)`); sg.addColorStop(1, "#120c08");
+    g.beginPath(); g.arc(S / 2, S / 2, S * 0.36, 0, Math.PI * 2); g.fillStyle = sg; g.fill();
+    g.translate(S / 2, S / 2);
+    drawSkillIcon(g, nodePrimaryKind(nd), S * 0.26, "#fff4d6", "rgba(40,20,0,0.85)");
+    return cv.toDataURL();
   }
 
   function showNodePanel(nd) {
@@ -1390,7 +1792,7 @@ export async function initEngine() {
 
     panel.innerHTML = `
       <div class="snp-header">
-        <span class="snp-glyph" style="color:${col}">${nd.glyph}</span>
+        <img class="snp-icon" alt="" src="${nodeIconDataURL(nd)}">
         <div class="snp-title" style="color:${col}">${safeText(nd.name)}</div>
         <button class="snp-close-btn">✕</button>
       </div>
@@ -1423,7 +1825,7 @@ export async function initEngine() {
     if (!poeCanvas) return;
     const rect   = poeCanvas.getBoundingClientRect();
     const bounds = TREE_BOUNDS.get(poeActiveTree) ?? { w:800, h:600 };
-    poeScale = Math.min(rect.width / bounds.w, rect.height / bounds.h) * 0.90;
+    poeScale = Math.min(rect.width / bounds.w, rect.height / bounds.h) * 0.98;
     poeOffX  = (rect.width  - bounds.w * poeScale) / 2;
     poeOffY  = (rect.height - bounds.h * poeScale) / 2;
   }
@@ -1481,7 +1883,47 @@ export async function initEngine() {
     }, { passive: false });
 
     // ── Drag: pan ────────────────────────────────────────────────────────
+    // ── Pinch zoom (터치 두 손가락) ─────────────────────────────────────
+    const poePtrs = new Map();
+    let poePinch = null;
+    const pinchInfo = () => {
+      const [a, b] = [...poePtrs.values()];
+      const rect = poeCanvas.getBoundingClientRect();
+      return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+               mx: (a.x + b.x) / 2 - rect.left, my: (a.y + b.y) / 2 - rect.top };
+    };
     poeCanvas.addEventListener("pointerdown", (ev) => {
+      poePtrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (poePtrs.size === 2) {
+        const pi = pinchInfo();
+        poePinch = { ...pi, scale: poeScale, ox: poeOffX, oy: poeOffY };
+        poeDrag = false; poeDragMoved = true;
+      }
+    });
+    poeCanvas.addEventListener("pointermove", (ev) => {
+      if (!poePtrs.has(ev.pointerId)) return;
+      poePtrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (poePinch && poePtrs.size === 2) {
+        const pi = pinchInfo();
+        const ns = Math.max(0.20, Math.min(2.5, poePinch.scale * pi.d / poePinch.d));
+        const wx = (poePinch.mx - poePinch.ox) / poePinch.scale;
+        const wy = (poePinch.my - poePinch.oy) / poePinch.scale;
+        poeScale = ns;
+        poeOffX = pi.mx - wx * ns;
+        poeOffY = pi.my - wy * ns;
+        drawPoeTree();
+      }
+    });
+    const ptrEnd = (ev) => {
+      poePtrs.delete(ev.pointerId);
+      if (poePtrs.size < 2) poePinch = null;
+    };
+    poeCanvas.addEventListener("pointerup", ptrEnd);
+    poeCanvas.addEventListener("pointercancel", ptrEnd);
+    poeCanvas.style.touchAction = "none";
+
+    poeCanvas.addEventListener("pointerdown", (ev) => {
+      if (poePtrs.size >= 2) return;
       poeDrag      = true;
       poeDragMoved = false;
       poeDragX     = ev.clientX;
@@ -1496,6 +1938,7 @@ export async function initEngine() {
       const ex   = ev.clientX - rect.left;
       const ey   = ev.clientY - rect.top;
 
+      if (poePinch) return;
       if (poeDrag) {
         const dx = ev.clientX - poeDragX;
         const dy = ev.clientY - poeDragY;

@@ -381,6 +381,7 @@ hr{border:none;border-top:1px solid rgba(255,255,255,0.10);margin:12px 0;}
 
 .snp-header{display:flex;align-items:center;gap:8px;margin-bottom:3px;}
 .snp-glyph{font-size:20px;line-height:1;flex-shrink:0;}
+.snp-icon{width:34px;height:34px;flex-shrink:0;filter:drop-shadow(0 2px 2px rgba(0,0,0,.6));}
 .snp-title{font-size:15px;font-weight:900;flex:1;line-height:1.2;}
 .snp-close-btn{background:none;border:none;color:rgba(255,255,255,0.38);font-size:13px;cursor:pointer;
   padding:2px 4px;border-radius:4px;transition:all 0.12s;flex-shrink:0;}

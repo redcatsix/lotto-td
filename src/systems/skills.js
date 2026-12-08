@@ -229,23 +229,24 @@ export function getTreeNodes(treeKey) {
   return PASSIVE_NODES.filter(nd => nd.tree === treeKey);
 }
 
-// ─── Layout computation ──────────────────────────────────────────────────────
+// ─── Layout computation (radial / constellation) ────────────────────────────
+// 루트를 중심에 두고 가지가 바깥으로 뻗어나가는 방사형 배치.
+// 각 노드는 자손 리프 수에 비례한 각도 구간을 받는다.
 
-const L_SX = 115;  // px per subtree-width unit
-const L_SY = 130;  // px per depth level
-const L_MG = 70;   // margin
+const L_MG = 60;                       // margin around the outermost ring
+export function ringRadius(depth) {    // world radius of each depth ring
+  return depth <= 0 ? 0 : 104 + (depth - 1) * 74;
+}
 
 function computeLayout(nodes) {
   const childrenOf = new Map(nodes.map(nd => [nd.id, []]));
-  const nodeById   = new Map(nodes.map(nd => [nd.id, nd]));
   let root = null;
-
   for (const nd of nodes) {
     if (!nd.parent) { root = nd; continue; }
     const list = childrenOf.get(nd.parent);
     if (list) list.push(nd.id);
   }
-  if (!root) return new Map();
+  if (!root) return { pos: new Map(), maxDepth: 0 };
 
   const widths = new Map();
   function calcW(id) {
@@ -255,38 +256,46 @@ function computeLayout(nodes) {
     widths.set(id, w);
     return w;
   }
-  calcW(root.id);
+  const total = calcW(root.id);
+  const per = (Math.PI * 2) / total;
 
   const pos = new Map();
-  function place(id, depth, left) {
+  let maxDepth = 0;
+  // 첫 번째 가지가 정확히 위쪽을 향하도록 시작 각도 보정
+  const firstW = widths.get((childrenOf.get(root.id) ?? [])[0]) ?? 1;
+  const start = -Math.PI / 2 - (firstW * per) / 2;
+
+  function place(id, depth, a0) {
     const w = widths.get(id) ?? 1;
-    pos.set(id, { x: Math.round(L_MG + (left + w / 2) * L_SX),
-                  y: Math.round(L_MG + depth * L_SY) });
-    const ch = childrenOf.get(id) ?? [];
-    let cx = left;
-    for (const c of ch) {
-      place(c, depth + 1, cx);
-      cx += widths.get(c) ?? 1;
+    const a = a0 + (w * per) / 2;
+    const rad = ringRadius(depth);
+    maxDepth = Math.max(maxDepth, depth);
+    pos.set(id, { x: Math.cos(a) * rad, y: Math.sin(a) * rad, a, rad, depth });
+    let cur = a0;
+    for (const c of childrenOf.get(id) ?? []) {
+      place(c, depth + 1, cur);
+      cur += (widths.get(c) ?? 1) * per;
     }
   }
-  place(root.id, 0, 0);
-  return pos;
+  place(root.id, 0, start);
+  return { pos, maxDepth };
 }
 
-// Precomputed positions for all trees
+// Precomputed positions for all trees (world coords; root at TREE_CENTERS)
 export const NODE_POSITIONS = new Map();
 export const TREE_BOUNDS    = new Map();
+export const TREE_CENTERS   = new Map();
+export const TREE_DEPTH     = new Map();
 
 for (const tk of TREE_KEYS) {
-  const tNodes  = getTreeNodes(tk);
-  const layout  = computeLayout(tNodes);
-  let maxX = 0, maxY = 0;
-  for (const [id, p] of layout) {
-    NODE_POSITIONS.set(id, p);
-    maxX = Math.max(maxX, p.x);
-    maxY = Math.max(maxY, p.y);
+  const { pos, maxDepth } = computeLayout(getTreeNodes(tk));
+  const R = ringRadius(maxDepth) + L_MG;
+  for (const [id, p] of pos) {
+    NODE_POSITIONS.set(id, { ...p, x: Math.round(p.x + R), y: Math.round(p.y + R) });
   }
-  TREE_BOUNDS.set(tk, { w: maxX + L_MG, h: maxY + L_MG });
+  TREE_CENTERS.set(tk, { x: R, y: R });
+  TREE_BOUNDS.set(tk, { w: R * 2, h: R * 2 });
+  TREE_DEPTH.set(tk, maxDepth);
 }
 
 // ─── State management ────────────────────────────────────────────────────────
