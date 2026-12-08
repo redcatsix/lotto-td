@@ -1,8 +1,7 @@
 // enemies.js
-// - 라운드 기반 적 생성
-// - 이동속도는 라운드에 따라 변하지 않음(고정)
-// - 둔화는 가장 강한 둔화 1개만 적용(엔진에서 min factor로 계산)
-// - ✅ 웨이브 타입 시스템 추가: 매 스테이지 다양한 적 조합/특수 웨이브
+// - 적 병종(KIND) + 정예 특성(AFFIX) + 부대(SQUAD) 기반 웨이브 편성
+// - 고정 맵: 성문(북/남/동/서)에서 출발 → 골목길 → 성 둘레 포위로를 N바퀴 → 성채 돌격
+// - type(MINION/ELITE/BOSS)은 타겟팅/스킬(엘리트·보스 피해) 호환용으로 유지
 
 export const ENEMY_TYPES = {
   MINION: "MINION",
@@ -10,252 +9,231 @@ export const ENEMY_TYPES = {
   BOSS: "BOSS",
 };
 
-// =====================
-// 웨이브 타입 정의
-// =====================
-export const WAVE_TYPE = {
-  NORMAL:    "NORMAL",     // 기본 (혼합)
-  SWARM:     "SWARM",      // 대군 - 미니언 대량 + 빠름
-  ARMORED:   "ARMORED",    // 장갑 - 엘리트 위주 + 높은 장갑
-  RUSH:      "RUSH",       // 돌격 - 빠른 속도 + 랩 감소
-  SIEGE:     "SIEGE",      // 공성 - 느리지만 HP 폭증
-  ELITE_VANGUARD: "ELITE_VANGUARD", // 엘리트 선봉 - 엘리트가 앞장
-  SPLIT:     "SPLIT",      // 분리 - 두 그룹으로 나뉜 파도
-  PHANTOM:   "PHANTOM",    // 유령 - 낮은 HP지만 초고속
+// ─── 병종 ─────────────────────────────────────────────────────────────
+// hp: 1스테이지 기준 체력, spd: px/s, laps: 성 둘레 포위로 회전 수, armorA: 6스테이지마다 오르는 장갑
+export const ENEMY_KINDS = {
+  GOBLIN:   { name: "고블린",      type: "MINION", hp: 90,   spd: 100, r: 12, laps: 4, core: 1,  armor: 0,   armorA: 0.35, color: "#a8432f", icon: "🗡", desc: "떼로 몰려오는 기본 보병." },
+  WOLF:     { name: "늑대 기수",   type: "MINION", hp: 62,   spd: 158, r: 13, laps: 3, core: 1,  armor: 0,   armorA: 0.2,  color: "#5c4a8a", icon: "🐺", desc: "매우 빠르지만 허약하다." },
+  KNIGHT:   { name: "오크 기사",   type: "ELITE",  hp: 165,  spd: 86,  r: 14, laps: 3, core: 2,  armor: 1.2, armorA: 0.55, color: "#c9971c", icon: "🛡", desc: "두꺼운 갑옷의 정예병." },
+  SHAMAN:   { name: "고블린 주술사", type: "ELITE", hp: 120, spd: 92,  r: 12, laps: 3, core: 1,  armor: 0.3, armorA: 0.3,  color: "#2f8f6f", icon: "🔮", desc: "주변 아군을 주기적으로 치유한다. 먼저 잡아라!" },
+  RAM:      { name: "공성 망치",   type: "ELITE",  hp: 560,  spd: 50,  r: 17, laps: 2, core: 5,  armor: 2.5, armorA: 0.8,  color: "#7a4f28", icon: "🪵", desc: "느리고 단단하다. 부서지면 고블린 3마리가 튀어나온다." },
+  TREASURE: { name: "보물 고블린", type: "MINION", hp: 240,  spd: 124, r: 12, laps: 1, core: 0,  armor: 0.5, armorA: 0.3,  color: "#d4a72c", icon: "💰", desc: "성을 한 바퀴 돌고 도망친다. 잡으면 티켓 보너스!" },
+  OGRE:     { name: "오우거 군주", type: "BOSS",   hp: 1740, spd: 78,  r: 22, laps: 3, core: 10, armor: 3.5, armorA: 0.85, color: "#8e3b46", icon: "👑", desc: "10스테이지마다 등장하는 보스." },
 };
 
-export const WAVE_TYPE_INFO = {
-  [WAVE_TYPE.NORMAL]:         { name: "일반",       color: "#adb5bd", desc: "기본 적 조합" },
-  [WAVE_TYPE.SWARM]:          { name: "대군",        color: "#ff6b6b", desc: "수많은 미니언이 몰려온다!" },
-  [WAVE_TYPE.ARMORED]:        { name: "중장갑",      color: "#ffd43b", desc: "두꺼운 장갑의 적들" },
-  [WAVE_TYPE.RUSH]:           { name: "돌격",        color: "#ff922b", desc: "빠르게 돌진하는 적들" },
-  [WAVE_TYPE.SIEGE]:          { name: "공성",        color: "#b197fc", desc: "느리지만 극강의 체력" },
-  [WAVE_TYPE.ELITE_VANGUARD]: { name: "엘리트 선봉", color: "#74c0fc", desc: "엘리트가 선두에!" },
-  [WAVE_TYPE.SPLIT]:          { name: "분리파도",    color: "#63e6be", desc: "두 그룹이 동시에 진격" },
-  [WAVE_TYPE.PHANTOM]:        { name: "유령",        color: "#e599f7", desc: "빠르지만 허약한 적들" },
+// ─── 정예 특성 ────────────────────────────────────────────────────────
+export const AFFIXES = {
+  SWIFT:  { name: "신속", color: "#ffd43b", desc: "이동속도 +35%" },
+  REGEN:  { name: "재생", color: "#69db7c", desc: "초당 최대체력 3% 회복" },
+  SPLIT:  { name: "분열", color: "#cc5de8", desc: "죽으면 졸개 2마리로 분열" },
+  IRON:   { name: "철갑", color: "#ced4da", desc: "장갑 대폭 증가" },
+  FRENZY: { name: "광폭", color: "#ff6b6b", desc: "체력 50% 이하에서 이동속도 +70%" },
 };
+const AFFIX_KEYS = Object.keys(AFFIXES);
 
-// 웨이브 타입별 스폰 가중치 테이블
-// [MINION_WEIGHT, ELITE_WEIGHT]
-const WAVE_SPAWN_WEIGHTS = {
-  [WAVE_TYPE.NORMAL]:         [0.75, 0.25],
-  [WAVE_TYPE.SWARM]:          [0.95, 0.05],
-  [WAVE_TYPE.ARMORED]:        [0.30, 0.70],
-  [WAVE_TYPE.RUSH]:           [0.80, 0.20],
-  [WAVE_TYPE.SIEGE]:          [0.60, 0.40],
-  [WAVE_TYPE.ELITE_VANGUARD]: [0.50, 0.50],
-  [WAVE_TYPE.SPLIT]:          [0.70, 0.30],
-  [WAVE_TYPE.PHANTOM]:        [1.00, 0.00],
-};
-
-// 웨이브 타입별 스탯 수정자
-const WAVE_STAT_MOD = {
-  [WAVE_TYPE.NORMAL]:         { hpMul: 1.0,  speedMul: 1.0,  armorMul: 1.0,  lapReduce: 0 },
-  [WAVE_TYPE.SWARM]:          { hpMul: 0.65, speedMul: 1.15, armorMul: 0.7,  lapReduce: 0 },
-  [WAVE_TYPE.ARMORED]:        { hpMul: 1.2,  speedMul: 0.90, armorMul: 2.2,  lapReduce: 0 },
-  [WAVE_TYPE.RUSH]:           { hpMul: 0.85, speedMul: 1.35, armorMul: 0.8,  lapReduce: 1 },
-  [WAVE_TYPE.SIEGE]:          { hpMul: 2.2,  speedMul: 0.70, armorMul: 1.3,  lapReduce: 0 },
-  [WAVE_TYPE.ELITE_VANGUARD]: { hpMul: 1.1,  speedMul: 1.0,  armorMul: 1.3,  lapReduce: 0 },
-  [WAVE_TYPE.SPLIT]:          { hpMul: 0.90, speedMul: 1.1,  armorMul: 1.0,  lapReduce: 0 },
-  [WAVE_TYPE.PHANTOM]:        { hpMul: 0.40, speedMul: 1.60, armorMul: 0.4,  lapReduce: 1 },
-};
-
-/**
- * 스테이지에 맞는 웨이브 타입을 롤합니다.
- * - 초반(1~4): NORMAL만
- * - 5라운드 이후 특수 웨이브 등장
- * - 보스 라운드는 특수 제외(BOSS 전용)
- */
-export function rollWaveType(stage, isBoss) {
-  if (isBoss) return WAVE_TYPE.NORMAL;
-  if (stage <= 4) return WAVE_TYPE.NORMAL;
-
-  // 스테이지가 높을수록 더 다양한/강한 웨이브 등장
-  const allTypes = [
-    WAVE_TYPE.NORMAL,
-    WAVE_TYPE.SWARM,
-    WAVE_TYPE.ARMORED,
-    WAVE_TYPE.RUSH,
-    WAVE_TYPE.SIEGE,
-    WAVE_TYPE.ELITE_VANGUARD,
-    WAVE_TYPE.SPLIT,
-    WAVE_TYPE.PHANTOM,
-  ];
-
-  // 각 웨이브 타입의 등장 최소 스테이지
-  const minStage = {
-    [WAVE_TYPE.NORMAL]:         1,
-    [WAVE_TYPE.SWARM]:          5,
-    [WAVE_TYPE.ARMORED]:        7,
-    [WAVE_TYPE.RUSH]:           5,
-    [WAVE_TYPE.SIEGE]:          10,
-    [WAVE_TYPE.ELITE_VANGUARD]: 8,
-    [WAVE_TYPE.SPLIT]:          12,
-    [WAVE_TYPE.PHANTOM]:        15,
-  };
-
-  // 가중치 (후반일수록 특수 웨이브 확률 증가)
-  const progress = Math.min(1, (stage - 5) / 25); // 0~1
-  const specialWeight = 0.25 + progress * 0.45;   // 25%~70%
-
-  const pool = allTypes.filter(t => stage >= (minStage[t] || 1));
-  const weights = pool.map(t => t === WAVE_TYPE.NORMAL ? (1 - specialWeight) : (specialWeight / (pool.length - 1)));
-
-  return pickWeighted(pool, weights);
+// ─── 성문 (고정 맵) ───────────────────────────────────────────────────
+export const GATES = [
+  { id: "N", name: "북문", openStage: 1 },
+  { id: "S", name: "남문", openStage: 6 },
+  { id: "E", name: "동문", openStage: 16 },
+  { id: "W", name: "서문", openStage: 26 },
+];
+export function openGatesForStage(stage) {
+  return GATES.filter((g) => stage >= g.openStage).map((g) => g.id);
 }
+export function isBossStage(stage) { return stage % 10 === 0; }
 
-function pickWeighted(items, weights) {
-  let total = 0;
-  for (const w of weights) total += w;
-  const r = Math.random() * total;
-  let acc = 0;
-  for (let i = 0; i < items.length; i++) {
-    acc += weights[i];
-    if (r <= acc) return items[i];
-  }
-  return items[items.length - 1];
-}
-
-function id() {
-  return Math.random().toString(16).slice(2) + Date.now().toString(16);
-}
-
+// ─── 스케일 ───────────────────────────────────────────────────────────
 function hpScale(round) {
   const r = Math.max(1, round);
-  // 후반 급격한 난이도 상승 완화: 1~15는 1.12, 이후 1.09로 감쇠
   if (r <= 15) return Math.pow(1.12, r - 1);
   return Math.pow(1.12, 14) * Math.pow(1.09, r - 15);
 }
+function armorStep(round) { return Math.floor((Math.max(1, round) - 1) / 6); }
 
-function armorScale(round) {
-  const r = Math.max(1, round);
-  return Math.floor((r - 1) / 6);
-}
+function uid() { return Math.random().toString(16).slice(2) + Date.now().toString(16); }
 
-export function makeEnemy(type, path, round, extra = {}, waveType = WAVE_TYPE.NORMAL) {
-  const mul = hpScale(round);
-  const aStep = armorScale(round);
-  const wmod = WAVE_STAT_MOD[waveType] || WAVE_STAT_MOD[WAVE_TYPE.NORMAL];
+/**
+ * 적 생성. opts: { affixes: [], champion: bool }
+ */
+export function makeEnemy(kindKey, round, opts = {}) {
+  const k = ENEMY_KINDS[kindKey] || ENEMY_KINDS.GOBLIN;
+  const a = armorStep(round);
+  const affixes = opts.affixes ? [...opts.affixes] : [];
+  const champion = !!opts.champion;
 
-  let maxHp = 90;
-  let speed = 145;
-  let coreDmg = 1;
-  let radius = 12;
-  let color = "#ff6b6b";
-  let maxLaps = 4;
-  let isBoss = false;
-  let armor = 0;
+  let maxHp = k.hp * hpScale(round);
+  let armor = k.armor + a * k.armorA;
+  let speed = k.spd;
+  let radius = k.r;
+  let coreDmg = k.core;
 
-  if (type === ENEMY_TYPES.ELITE) {
-    maxHp = 140;
-    speed = 135;
-    coreDmg = 2;
-    radius = 14;
-    color = "#ffd43b";
-    maxLaps = 3;
-    armor = 1.2 + aStep * 0.55;
-  }
+  if (affixes.includes("IRON"))  { armor = armor * 1.6 + 2 + a * 0.5; maxHp *= 1.1; }
+  if (affixes.includes("SWIFT")) speed *= 1.35;
+  if (champion) { maxHp *= 3.2; radius = Math.round(radius * 1.3); coreDmg = Math.max(coreDmg, 4); armor += 1; }
 
-  if (type === ENEMY_TYPES.BOSS) {
-    isBoss = true;
-    maxHp = 1200;
-    speed = 110;
-    coreDmg = 8;
-    radius = 22;
-    color = "#b197fc";
-    maxLaps = 3;
-    armor = 3.5 + aStep * 0.85;
-  }
+  maxHp = Math.max(1, Math.round(maxHp));
+  armor = Math.round(Math.max(0, armor) * 10) / 10;
 
-  if (type === ENEMY_TYPES.MINION) {
-    armor = 0.0 + aStep * 0.35;
-  }
+  return {
+    id: uid(),
+    kind: kindKey,
+    type: ENEMY_TYPES[k.type],
+    isBoss: k.type === "BOSS",
+    champion,
+    affixes,
+    name: champion ? `${k.name} 대장` : k.name,
 
-  if (extra.armor != null) armor = Number(extra.armor) || 0;
-  armor = Math.round(Math.max(0, armor * wmod.armorMul) * 10) / 10;
-
-  const bossMul = isBoss ? 1.45 : type === ENEMY_TYPES.ELITE ? 1.18 : 1.0;
-  maxHp = Math.round(maxHp * mul * bossMul * (isBoss ? 1.0 : wmod.hpMul));
-
-  // 속도 수정 (보스는 웨이브 속도 영향 적게)
-  speed = Math.round(speed * (isBoss ? 1.0 : wmod.speedMul));
-
-  // 랩 감소 (RUSH/PHANTOM 타입: 빨리 코어로 도달)
-  if (!isBoss && wmod.lapReduce > 0) {
-    maxLaps = Math.max(1, maxLaps - wmod.lapReduce);
-  }
-
-  // 웨이브 타입별 색상 힌트 (엘리트/미니언에 살짝 색조 적용)
-  if (!isBoss) {
-    if (waveType === WAVE_TYPE.ARMORED || waveType === WAVE_TYPE.SIEGE) {
-      color = type === ENEMY_TYPES.ELITE ? "#b8c0cc" : "#8d99ae";
-    } else if (waveType === WAVE_TYPE.RUSH || waveType === WAVE_TYPE.PHANTOM) {
-      color = type === ENEMY_TYPES.ELITE ? "#f8961e" : "#f4a261";
-    } else if (waveType === WAVE_TYPE.SWARM) {
-      color = type === ENEMY_TYPES.ELITE ? "#e76f51" : "#e63946";
-    }
-  }
-
-  const en = {
-    id: id(),
-    type,
-    isBoss,
-    waveType,
-
-    x: path.x,
-    y: path.y,
-
-    dist: 0,
+    x: 0, y: 0,
+    gate: "N",
+    dist: 0,            // 골목길 진행 거리
+    ringTravel: 0,      // 포위로 진행 거리
+    phase: "route",     // route → ring → (rush)
     laps: 0,
-    maxLaps,
+    maxLaps: k.laps,
     rushing: false,
+    prog: 0,
 
-    hp: maxHp,
-    maxHp,
-    speed,
-    coreDmg,
-    radius,
-    color,
-
+    hp: maxHp, maxHp, speed, baseSpeed: speed,
+    coreDmg, radius,
+    color: k.color,
     armor,
 
     slows: [],
-
-    // D2 스타일 디버프 상태
-    ignite: null,     // { dmgPerTick, t, tick } — 화염 지속피해
-    curseMul: 1.0,    // 저주: 받는 피해 배율
-    curseT: 0,        // 저주 남은 시간
+    ignite: null,
+    curseMul: 1.0,
+    curseT: 0,
+    healT: 1.2 + Math.random() * 0.6,
 
     hitFlash: 0,
     ricochetPopupCd: 0,
   };
-
-  return Object.assign(en, extra);
 }
 
+// ─── 웨이브 편성 ──────────────────────────────────────────────────────
+function ri(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+function pickW(items, weights) {
+  let t = 0; for (const w of weights) t += w;
+  let r = Math.random() * t;
+  for (let i = 0; i < items.length; i++) { r -= weights[i]; if (r <= 0) return items[i]; }
+  return items[items.length - 1];
+}
+
+function rollAffixes(kindKey, stage) {
+  const k = ENEMY_KINDS[kindKey];
+  if (!k || k.type === "BOSS" || kindKey === "TREASURE") return [];
+  const elite = k.type === "ELITE";
+  const p1 = elite ? (stage >= 8 ? Math.min(0.65, (stage - 7) * 0.035) : 0)
+                   : (stage >= 14 ? Math.min(0.30, (stage - 13) * 0.02) : 0);
+  const p2 = elite && stage >= 20 ? Math.min(0.40, (stage - 19) * 0.03) : 0;
+  const out = [];
+  if (Math.random() < p1) out.push(AFFIX_KEYS[Math.floor(Math.random() * AFFIX_KEYS.length)]);
+  if (out.length && Math.random() < p2) {
+    const rest = AFFIX_KEYS.filter((x) => !out.includes(x));
+    out.push(rest[Math.floor(Math.random() * rest.length)]);
+  }
+  return out;
+}
+
+// 부대 템플릿: build(stage) → 병종 배열(앞→뒤 순서)
+const SQUADS = {
+  GOBLIN_PACK: {
+    name: "고블린 무리", icon: "🗡", min: 1, w: 3, spacing: 0.34,
+    build: (s, budget) => Array(Math.max(3, Math.min(10, 4 + Math.floor(s / 7), Math.floor(budget)))).fill("GOBLIN"),
+  },
+  WOLF_PACK: {
+    name: "늑대 기수대", icon: "🐺", min: 3, w: 2, spacing: 0.24, short: true,
+    build: (s) => Array(Math.min(7, 3 + Math.floor(s / 12))).fill("WOLF"),
+  },
+  KNIGHTS: {
+    name: "오크 기사단", icon: "🛡", min: 6, w: 2, spacing: 0.5,
+    build: (s) => ["GOBLIN", "GOBLIN", ...Array(Math.min(5, 2 + Math.floor(s / 18))).fill("KNIGHT")],
+  },
+  SHAMAN_BAND: {
+    name: "주술사 행렬", icon: "🔮", min: 5, w: 1.5, spacing: 0.32,
+    build: () => ["GOBLIN", "GOBLIN", "GOBLIN", "SHAMAN", "GOBLIN", "GOBLIN"],
+  },
+  WARBAND: {
+    name: "혼성 약탈대", icon: "⚔", min: 12, w: 1.5, spacing: 0.3,
+    build: () => ["WOLF", "WOLF", "GOBLIN", "GOBLIN", "KNIGHT", "GOBLIN"],
+  },
+  RAM_CREW: {
+    name: "공성 망치", icon: "🪵", min: 10, w: 1, spacing: 0.7,
+    build: () => ["GOBLIN", "GOBLIN", "RAM", "KNIGHT"],
+  },
+};
+const UNIT_COST = { GOBLIN: 1, WOLF: 1.4, KNIGHT: 3.2, SHAMAN: 4, RAM: 9, TREASURE: 0, OGRE: 0 };
+const squadCost = (units) => units.reduce((t, k) => t + (UNIT_COST[k] ?? 1), 0);
+
 /**
- * ELITE_VANGUARD 웨이브: 첫 페이지는 엘리트만 스폰
+ * 스테이지 웨이브 계획.
+ * 반환: { stage, boss, gates:[id], squads:[{key,name,icon,gate,units:[{kind,affixes,champion}],spacing}], treasure, champion }
  */
-export function pickEnemyTypeForWave(waveType, stage, pageIndex, spawnIndexInPage) {
-  const weights = WAVE_SPAWN_WEIGHTS[waveType] || WAVE_SPAWN_WEIGHTS[WAVE_TYPE.NORMAL];
+export function buildWavePlan(stage) {
+  const boss = isBossStage(stage);
+  const gates = openGatesForStage(stage);
+  let budget = (15 + stage * 1.35) * (boss ? 0.6 : 1);
+  const squads = [];
 
-  // 엘리트 등장 최소 스테이지 체크
-  const eliteMinStage = 6;
-  if (stage < eliteMinStage) {
-    return ENEMY_TYPES.MINION;
+  const eligible = Object.entries(SQUADS).filter(([, t]) => stage >= t.min);
+  let guard = 0;
+  while (budget >= 3 && guard++ < 40) {
+    const fit = eligible.filter(([, t]) => squadCost(t.build(stage, budget)) <= budget + 1.5);
+    if (!fit.length) break;
+    const [key, t] = pickW(fit, fit.map(([, x]) => x.w));
+    const units = t.build(stage, budget);
+    budget -= squadCost(units);
+    squads.push({ key, name: t.name, icon: t.icon, spacing: t.spacing, short: !!t.short,
+      units: units.map((k) => ({ kind: k, affixes: rollAffixes(k, stage), champion: false })) });
+  }
+  if (!squads.length) squads.push({ key: "GOBLIN_PACK", name: SQUADS.GOBLIN_PACK.name, icon: "🗡", spacing: 0.34, units: Array(4).fill(0).map(() => ({ kind: "GOBLIN", affixes: [], champion: false })) });
+
+  // 5의 배수(보스 제외): 정예 대장
+  let champion = false;
+  if (!boss && stage % 5 === 0) {
+    champion = true;
+    const aff = AFFIX_KEYS.slice().sort(() => Math.random() - 0.5).slice(0, 2);
+    squads.push({ key: "CHAMPION", name: "정예 대장", icon: "⭐", spacing: 0.45,
+      units: [{ kind: "GOBLIN", affixes: [] }, { kind: "GOBLIN", affixes: [] }, { kind: "KNIGHT", affixes: aff, champion: true }, { kind: "GOBLIN", affixes: [] }] });
+  }
+  // 보스
+  if (boss) {
+    squads.push({ key: "BOSS", name: "오우거 군주", icon: "👑", spacing: 0.7, boss: true,
+      units: [{ kind: "KNIGHT", affixes: rollAffixes("KNIGHT", stage) }, { kind: "OGRE", affixes: [] }, { kind: "SHAMAN", affixes: [] }, { kind: "KNIGHT", affixes: rollAffixes("KNIGHT", stage) }] });
+  }
+  // 보물 고블린
+  let treasure = false;
+  if (!boss && stage >= 3 && Math.random() < 0.22) {
+    treasure = true;
+    squads.splice(ri(0, squads.length), 0, { key: "TREASURE", name: "보물 고블린", icon: "💰", spacing: 0.3, units: [{ kind: "TREASURE", affixes: [] }] });
   }
 
-  // ELITE_VANGUARD: 첫 페이지는 엘리트 전용
-  if (waveType === WAVE_TYPE.ELITE_VANGUARD && pageIndex === 0) {
-    return ENEMY_TYPES.ELITE;
+  // 성문 배정: 늑대는 지름길(동/서문) 선호, 나머지는 균등 분배
+  const load = Object.fromEntries(gates.map((g) => [g, 0]));
+  for (const sq of squads) {
+    let pool = gates;
+    if (sq.short) { const sh = gates.filter((g) => g === "E" || g === "W"); if (sh.length) pool = sh; }
+    if (sq.boss) pool = gates.filter((g) => g === "N" || g === "S");
+    const g = pool.slice().sort((a, b) => load[a] - load[b] || Math.random() - 0.5)[0] ?? "N";
+    sq.gate = g;
+    load[g] += squadCost(sq.units.map((u) => u.kind)) + 2;
   }
 
-  // SPLIT: 홀수/짝수 인덱스별로 다른 타입
-  if (waveType === WAVE_TYPE.SPLIT) {
-    return spawnIndexInPage % 2 === 0 ? ENEMY_TYPES.ELITE : ENEMY_TYPES.MINION;
-  }
+  return { stage, boss, gates, squads, treasure, champion };
+}
 
-  // 일반 가중치 추첨
-  const r = Math.random();
-  return r < weights[0] ? ENEMY_TYPES.MINION : ENEMY_TYPES.ELITE;
+// 미리보기 요약: { gateId: [[icon, count], ...] }
+export function summarizePlan(plan) {
+  const out = {};
+  for (const sq of plan.squads) {
+    const m = (out[sq.gate] ||= new Map());
+    for (const u of sq.units) {
+      const k = ENEMY_KINDS[u.kind]; if (!k) continue;
+      const ic = u.champion ? "⭐" : k.icon;
+      m.set(ic, (m.get(ic) || 0) + 1);
+    }
+  }
+  const res = {};
+  for (const [g, m] of Object.entries(out)) res[g] = [...m.entries()];
+  return res;
 }

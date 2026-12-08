@@ -3,7 +3,7 @@
 // ✅ 웨이브 타입 시스템: 매 스테이지 다양한 적 조합/특수 웨이브
 
 import { createEconomyState } from "../systems/economy.js";
-import { ENEMY_TYPES, WAVE_TYPE, WAVE_TYPE_INFO, rollWaveType, makeEnemy, pickEnemyTypeForWave } from "../entities/enemies.js";
+import { ENEMY_TYPES, ENEMY_KINDS, AFFIXES, GATES, makeEnemy, buildWavePlan, summarizePlan } from "../entities/enemies.js";
 import {
   UNIT_TYPES,
   UNIT_DEFS,
@@ -112,7 +112,41 @@ function createBoardLayout(viewW, viewH) {
     r: Math.min(coreCell.w, coreCell.h) * 0.22,
   };
 
-  return { gridSize, gap, cell, gridX, gridY, gridW: gridWReal, cells, path, pxPerCell, core };
+  // ── 고정 맵: 칸 사이 골목길 ──
+  const pitch = cell + gap;
+  const LX = [0, 1, 2, 3, 4, 5].map((i) => gridX - gap / 2 + i * pitch);
+  const LY = [0, 1, 2, 3, 4, 5].map((j) => gridY - gap / 2 + j * pitch);
+  const P = (i, j) => ({ x: LX[i], y: LY[j] });
+  const OUT = 18;
+  const ring = { x: LX[2], y: LY[2], w: pitch, h: pitch };   // 성 둘레 포위로
+  const routes = {
+    // 북문: 위쪽 골목 → 오른쪽 아래로 → 포위로(우하단 진입)
+    N: makeRoute([{ x: LX[1], y: LY[0] - OUT }, P(1, 1), P(4, 1), P(4, 3), P(3, 3)], 2 * pitch),
+    // 남문: 아래쪽 골목 → 왼쪽 위로 → 포위로(좌상단 진입)
+    S: makeRoute([{ x: LX[4], y: LY[5] + OUT }, P(4, 4), P(1, 4), P(1, 2), P(2, 2)], 0),
+    // 동문: 지름길 → 북문 길과 합류
+    E: makeRoute([{ x: LX[5] + OUT, y: LY[2] }, P(4, 2), P(4, 3), P(3, 3)], 2 * pitch),
+    // 서문: 지름길 → 남문 길과 합류
+    W: makeRoute([{ x: LX[0] - OUT, y: LY[3] }, P(1, 3), P(1, 2), P(2, 2)], 0),
+  };
+  const gatePos = { N: P(1, 0), S: P(4, 5), E: P(5, 2), W: P(0, 3) };
+
+  return { gridSize, gap, cell, gridX, gridY, gridW: gridWReal, cells, path, pxPerCell, core, LX, LY, ring, routes, gatePos };
+}
+
+function makeRoute(pts, ringStart) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  return { pts, cum, len: cum[cum.length - 1], ringStart };
+}
+
+function routePoint(rt, d) {
+  const { pts, cum } = rt;
+  if (d <= 0) return { x: pts[0].x, y: pts[0].y };
+  if (d >= rt.len) { const q = pts[pts.length - 1]; return { x: q.x, y: q.y }; }
+  let i = 1; while (i < cum.length - 1 && cum[i] < d) i++;
+  const t = (d - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1]);
+  return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t };
 }
 
 function getCellAt(board, x, y) {
@@ -376,10 +410,10 @@ export async function initEngine() {
     massPowerUsed: false,     // L_MASS_POWER: 런당 1회 제한
     msg: { text: "", t: 0 },
 
-    // ✅ 웨이브 타입 관련 state
-    currentWaveType: WAVE_TYPE.NORMAL,
-    nextWaveType: WAVE_TYPE.NORMAL,
-    waveTypeAnim: 0,   // 웨이브 타입 예고 배너 타이머
+    // 웨이브 편성 계획
+    nextPlan: null,
+    currentPlan: null,
+    gateOpenFx: null,
   };
 
   state.meta = meta;
@@ -477,42 +511,34 @@ export async function initEngine() {
     updateWaveTypeUI();
   }
 
-  // ✅ 웨이브 타입 UI 업데이트
+  // 웨이브 예고 UI (상단 바)
+  function planIconCounts(plan) {
+    const m = new Map();
+    for (const sq of plan.squads) for (const u of sq.units) {
+      const k = ENEMY_KINDS[u.kind]; if (!k) continue;
+      const ic = u.champion ? "⭐" : k.icon;
+      m.set(ic, (m.get(ic) || 0) + 1);
+    }
+    return [...m.entries()];
+  }
+  function gateName(id) { return GATES.find((g) => g.id === id)?.name ?? id; }
+
   function updateWaveTypeUI() {
     if (!waveTypeIndicator) return;
-
-    const wt = state.roundPhase === "PREP" ? state.nextWaveType : state.currentWaveType;
-    const info = WAVE_TYPE_INFO[wt] || WAVE_TYPE_INFO[WAVE_TYPE.NORMAL];
-    const isBoss = isBossRound(state.stage);
-
-    if (isBoss) {
-      waveTypeIndicator.style.display = "flex";
-      waveTypeIndicator.style.borderColor = "rgba(177,151,252,0.60)";
-      waveTypeIndicator.style.background = "rgba(177,151,252,0.08)";
-      if (waveTypeName) { waveTypeName.textContent = "⚡ 보스전"; waveTypeName.style.color = "#b197fc"; }
-      if (waveTypeDesc) waveTypeDesc.textContent = "강력한 보스가 등장합니다!";
-    } else if (wt === WAVE_TYPE.NORMAL) {
-      waveTypeIndicator.style.display = "none";
-    } else {
-      waveTypeIndicator.style.display = "flex";
-      waveTypeIndicator.style.borderColor = `${info.color}66`;
-      waveTypeIndicator.style.background = `${info.color}12`;
-      if (waveTypeName) { waveTypeName.textContent = `${getWaveTypeIcon(wt)} ${info.name} 웨이브`; waveTypeName.style.color = info.color; }
-      if (waveTypeDesc) waveTypeDesc.textContent = state.roundPhase === "PREP" ? `예고: ${info.desc}` : info.desc;
+    const prep = state.roundPhase === "PREP";
+    const plan = prep ? state.nextPlan : state.currentPlan;
+    if (!plan) { waveTypeIndicator.style.display = "none"; return; }
+    const col = plan.boss ? "#ff8a7a" : plan.champion ? "#ffd43b" : "#e6be5a";
+    waveTypeIndicator.style.display = "flex";
+    waveTypeIndicator.style.borderColor = `${col}88`;
+    waveTypeIndicator.style.background = `${col}14`;
+    const parts = planIconCounts(plan).map(([ic, n]) => `${ic}${n}`).join(" ");
+    const gates = plan.gates.map(gateName).join("·");
+    if (waveTypeName) {
+      waveTypeName.textContent = plan.boss ? "👑 보스전" : prep ? "다음 웨이브" : `ROUND ${plan.stage}`;
+      waveTypeName.style.color = col;
     }
-  }
-
-  function getWaveTypeIcon(wt) {
-    switch (wt) {
-      case WAVE_TYPE.SWARM:          return "🐛";
-      case WAVE_TYPE.ARMORED:        return "🛡️";
-      case WAVE_TYPE.RUSH:           return "💨";
-      case WAVE_TYPE.SIEGE:          return "🏰";
-      case WAVE_TYPE.ELITE_VANGUARD: return "⚔️";
-      case WAVE_TYPE.SPLIT:          return "↔️";
-      case WAVE_TYPE.PHANTOM:        return "👻";
-      default: return "•";
-    }
+    if (waveTypeDesc) waveTypeDesc.textContent = `${parts} · ${gates}${plan.treasure ? " · 💰보물!" : ""}`;
   }
 
   // ---------------- DPS meter ----------------
@@ -662,71 +688,47 @@ export async function initEngine() {
     return finalPool[Math.floor(Math.random() * finalPool.length)];
   }
 
+  // 다음 스테이지 준비 (고정 맵: HOT ZONE 재배치 + 웨이브 편성 예고 + 성문 개방)
   function applyShiftForUpcomingStage() {
-    const dir = pickNextShiftDir();
-    const a = state.pathAnchor;
-    const v = dirVec(dir);
-    const nr = clampInt(a.r0 + v.y, 0, 2);
-    const nc = clampInt(a.c0 + v.x, 0, 2);
-    if (dir === state.shiftDir) state.shiftRepeat += 1; else state.shiftRepeat = 0;
-    state.shiftDir = dir;
-    const prev = { ...state.board.path };
-    state.pathAnchor = { r0: nr, c0: nc };
-    const next = pathRectFromAnchor(state.board, nr, nc);
-    state.board.path = next;
-    state.pathShiftAnim = { from: { x: prev.x, y: prev.y }, to: { x: next.x, y: next.y }, t: 0, dur: 0.22 };
-    rollHotZones(dir);
+    rollHotZones();
     state.specialBoosts.clear();
-
-    // ✅ 다음 웨이브 타입 미리 결정 (보스 라운드 제외)
-    const boss = isBossRound(state.stage);
-    state.nextWaveType = rollWaveType(state.stage, boss);
+    state.nextPlan = buildWavePlan(state.stage);
+    const opened = GATES.find((g) => g.openStage > 1 && g.openStage === state.stage);
+    if (opened) {
+      state.gateOpenFx = { id: opened.id, t: 4.0 };
+      state.msg = { text: `⚠ ${opened.name}이 뚫렸다!`, t: 2.2 };
+      invalidateSceneLayer();
+    }
   }
 
-  function rollHotZones(dir) {
+  function roadSamples() {
+    const b = state.board, pts = [];
+    const open = new Set(GATES.filter((g) => state.stage >= g.openStage).map((g) => g.id));
+    const addSeg = (a, c) => { const L = Math.hypot(c.x - a.x, c.y - a.y), n = Math.max(1, Math.round(L / 18)); for (let i = 0; i <= n; i++) pts.push({ x: a.x + (c.x - a.x) * i / n, y: a.y + (c.y - a.y) * i / n }); };
+    for (const [id, rt] of Object.entries(b.routes)) { if (!open.has(id)) continue; for (let i = 1; i < rt.pts.length; i++) addSeg(rt.pts[i - 1], rt.pts[i]); }
+    const R = b.ring, rc = [{ x: R.x, y: R.y }, { x: R.x + R.w, y: R.y }, { x: R.x + R.w, y: R.y + R.h }, { x: R.x, y: R.y + R.h }];
+    for (let i = 0; i < 4; i++) addSeg(rc[i], rc[(i + 1) % 4]);
+    return pts;
+  }
+
+  function rollHotZones() {
     state.hotZones.clear();
     const b = state.board;
-    const thresh = b.pxPerCell * 0.78;
-    const dv = dirVec(dir);
-    const pcx = b.path.x + b.path.w / 2;
-    const pcy = b.path.y + b.path.h / 2;
-    const candidates = [];
+    const samples = roadSamples();
+    const cand = [];
     for (const cell of b.cells) {
       if (cell.r === 2 && cell.c === 2) continue;
       const cx = cell.x + cell.w / 2, cy = cell.y + cell.h / 2;
-      const d = distToRectPerimeter(cx, cy, b.path);
-      if (d > thresh) continue;
-      const closeness = 1 - clamp(d / thresh, 0, 1);
-      const nx = (cx - pcx) / b.gridW, ny = (cy - pcy) / b.gridW;
-      const dot = nx * dv.x + ny * dv.y;
-      const forward = Math.max(0, dot);
-      candidates.push({ key: cellKey(cell.r, cell.c), w: Math.max(0.08, 0.20 + 1.25 * closeness + 1.55 * forward), forward });
+      let n = 0; for (const p of samples) if (Math.hypot(p.x - cx, p.y - cy) < b.pxPerCell * 0.62) n++;
+      cand.push({ key: cellKey(cell.r, cell.c), w: 0.15 + n });
     }
-    if (candidates.length === 0) {
-      for (const cell of b.cells) {
-        if (cell.r === 2 && cell.c === 2) continue;
-        candidates.push({ key: cellKey(cell.r, cell.c), w: 1, forward: 0 });
-      }
-    }
-    const frontPool = candidates.filter((c) => c.forward > 0.03);
-    const backPool = candidates.filter((c) => c.forward <= 0.03);
-    const chosen = [];
     const hzCount = Math.max(2, state.hotZoneCount ?? HOTZONE_COUNT_BASE);
-    const frontCount = Math.min(4, hzCount);
-    function pickOne(pool) {
-      if (!pool || pool.length === 0) return null;
-      const items = pool.map((p) => p.key);
-      const weights = pool.map((p) => p.w);
-      const pick = pickWeighted(items, weights);
-      const idx = pool.findIndex((p) => p.key === pick);
-      if (idx >= 0) pool.splice(idx, 1);
-      return pick;
+    const pool = cand.slice();
+    while (state.hotZones.size < hzCount && pool.length) {
+      const k = pickWeighted(pool.map((p) => p.key), pool.map((p) => p.w));
+      const idx = pool.findIndex((p) => p.key === k); if (idx >= 0) pool.splice(idx, 1);
+      state.hotZones.set(k, Math.random() < 0.60 ? "ASPD" : "CRIT");
     }
-    const fp = frontPool.slice(), bp = backPool.slice();
-    while (chosen.length < frontCount && fp.length > 0) { const k = pickOne(fp); if (!k) break; chosen.push(k); }
-    const restPool = candidates.filter((c) => !chosen.includes(c.key)).slice();
-    while (chosen.length < hzCount && restPool.length > 0) { const k = pickOne(restPool); if (!k) break; chosen.push(k); }
-    for (const k of chosen) { state.hotZones.set(k, Math.random() < 0.60 ? "ASPD" : "CRIT"); }
   }
 
   function hotKindForKey(key) { return state.hotZones.get(key) || null; }
@@ -2150,96 +2152,32 @@ export async function initEngine() {
 
   function isBossRound(stage) { return stage % 10 === 0; }
 
-  function waveParamsForStage(stage, waveType) {
-    const boss = isBossRound(stage);
-    if (boss) {
-      return {
-        pages: 2,
-        pageSize: 6 + Math.floor((stage-1)/20),
-        spawnEvery: 0.28,
-        pageGap: 1.00,
-        bossDelay: 1.6,
-      };
-    }
-
-    // ✅ 웨이브 타입별 파라미터 조정
-    const basePageSize = 6 + Math.floor((stage-1)/10);
-    let pages = 3, pageSize = basePageSize, spawnEvery = 0.30, pageGap = 0.90;
-
-    switch (waveType) {
-      case WAVE_TYPE.SWARM:
-        // 대군: 적 수 +50%, 빠른 스폰
-        pages = 4;
-        pageSize = Math.round(basePageSize * 1.5);
-        spawnEvery = 0.20;
-        pageGap = 0.70;
-        break;
-      case WAVE_TYPE.SIEGE:
-        // 공성: 느린 스폰, 페이지 적음
-        pages = 2;
-        pageSize = Math.round(basePageSize * 0.75);
-        spawnEvery = 0.50;
-        pageGap = 1.30;
-        break;
-      case WAVE_TYPE.RUSH:
-        // 돌격: 모두 한 번에 러시
-        pages = 2;
-        pageSize = Math.round(basePageSize * 1.2);
-        spawnEvery = 0.18;
-        pageGap = 0.55;
-        break;
-      case WAVE_TYPE.SPLIT:
-        // 분리: 짧은 갭으로 2그룹
-        pages = 4;
-        pageSize = Math.round(basePageSize * 0.8);
-        spawnEvery = 0.25;
-        pageGap = 0.45;
-        break;
-      case WAVE_TYPE.PHANTOM:
-        // 유령: 초고속 스폰
-        pages = 3;
-        pageSize = Math.round(basePageSize * 1.3);
-        spawnEvery = 0.14;
-        pageGap = 0.60;
-        break;
-    }
-
-    return { pages, pageSize, spawnEvery, pageGap, bossDelay: 0 };
-  }
-
   function startStage(stage) {
-    const boss = isBossRound(stage);
-
-    // ✅ 웨이브 타입 적용
-    const wt = state.nextWaveType ?? WAVE_TYPE.NORMAL;
-    state.currentWaveType = wt;
-
-    const p = waveParamsForStage(stage, wt);
+    const plan = (state.nextPlan && state.nextPlan.stage === stage) ? state.nextPlan : buildWavePlan(stage);
+    state.currentPlan = plan;
 
     if (!state.stageStats || state.stageStats.stage !== stage) state.stageStats = makeStageStats(stage);
     state.stageStats.dmg.clear(); state.stageStats.kills.clear(); state.stageStats.crits.clear();
 
-    state.wave = {
-      stage, boss,
-      waveType: wt,
-      pages: p.pages, pageSize: p.pageSize, spawnEvery: p.spawnEvery, pageGap: p.pageGap, bossDelay: p.bossDelay,
-      elapsed: 0, next: 0, page: 0, spawnedInPage: 0, doneSpawning: false, bossSpawned: false,
-      totalSpawned: 0, totalToSpawn: p.pages * p.pageSize + (boss ? 1 : 0),
-    };
-
-    state.roundPhase = "RUN";
-
-    // ✅ 웨이브 타입 예고 메시지
-    const winfo = WAVE_TYPE_INFO[wt];
-    if (boss) {
-      state.msg = { text: `BOSS ROUND ${stage}`, t: 1.4 };
-    } else if (wt !== WAVE_TYPE.NORMAL && winfo) {
-      state.msg = { text: `${winfo.name.toUpperCase()} WAVE! ${stage}`, t: 1.4 };
-      // 웨이브 시작 시 화면 흔들기 (특수 웨이브 강조)
-    } else {
-      state.msg = { text: `ROUND ${stage}`, t: 1.4 };
+    // 스폰 일정: 성문마다 부대가 순서대로 출격 (여러 성문은 동시에)
+    const events = [];
+    const gateT = {};
+    plan.gates.forEach((g, i) => { gateT[g] = i * 0.8; });
+    for (const sq of plan.squads) {
+      let t = gateT[sq.gate] ?? 0;
+      if (sq.boss) t = Math.max(t, 3.5);
+      sq.units.forEach((u, i) => events.push({ t: t + i * sq.spacing, u, gate: sq.gate }));
+      gateT[sq.gate] = t + sq.units.length * sq.spacing + 2.4;
     }
+    events.sort((x, y) => x.t - y.t);
 
+    state.wave = {
+      stage, boss: plan.boss, plan, events, idx: 0,
+      elapsed: 0, doneSpawning: false, bossSpawned: false,
+      totalSpawned: 0, totalToSpawn: events.length,
+    };
+    state.roundPhase = "RUN";
+    state.msg = { text: plan.boss ? `BOSS ROUND ${stage}` : `ROUND ${stage}`, t: 1.4 };
     updateWaveTypeUI();
   }
 
@@ -2283,28 +2221,39 @@ export async function initEngine() {
 
   function decorateEnemyVisual(en) { en.animSeed = Math.random() * 10; }
 
-  function spawnEnemy(type, waveType) {
-    const wt = waveType || state.currentWaveType || WAVE_TYPE.NORMAL;
-    const en = makeEnemy(type, state.board.path, state.stage, {}, wt);
+  // 적 생성 (parent가 있으면 그 자리에서 분열/하차)
+  function createEnemyUnit(u, gate, parent = null) {
+    const en = makeEnemy(u.kind, state.stage, { affixes: u.affixes, champion: u.champion });
     decorateEnemyVisual(en);
     const ehm = state.metaMods?.enemyHpMul ?? 1;
     if (ehm !== 1) { en.maxHp = Math.max(1, Math.round(en.maxHp * ehm)); en.hp = en.maxHp; }
-    en.dist = -Math.random() * 22;
-    const p = pointOnRect(state.board.path, en.dist);
-    en.x = p.x; en.y = p.y;
-    state.enemies.push(en);
+    en.gate = state.board.routes[gate] ? gate : "N";
+    if (parent) {
+      en.gate = parent.gate; en.phase = parent.phase; en.rushing = parent.rushing;
+      en.dist = Math.max(0, parent.dist - Math.random() * 14); en.ringTravel = Math.max(0, parent.ringTravel - Math.random() * 14);
+      en.laps = parent.laps; en.maxLaps = Math.max(en.maxLaps, parent.laps + 1);
+      en.x = parent.x + (Math.random() - 0.5) * 14; en.y = parent.y + (Math.random() - 0.5) * 14;
+    } else {
+      en.dist = -Math.random() * 8;
+      const p = routePoint(state.board.routes[en.gate], 0);
+      en.x = p.x; en.y = p.y;
+    }
+    return en;
   }
 
-  function spawnBoss() {
-    const boss = makeEnemy(ENEMY_TYPES.BOSS, state.board.path, state.stage);
-    decorateEnemyVisual(boss);
-    boss.dist = 0;
-    const p = pointOnRect(state.board.path, boss.dist);
-    boss.x = p.x; boss.y = p.y;
-    boss.maxLaps = 3; boss.coreDmg = 10;
-    const ehm = state.metaMods?.enemyHpMul ?? 1;
-    if (ehm !== 1) { boss.maxHp = Math.max(1, Math.round(boss.maxHp * ehm)); boss.hp = boss.maxHp; }
-    state.enemies.push(boss);
+  function shamanHeal(sh) {
+    const R2 = 92 * 92;
+    let n = 0;
+    for (const o of state.enemies) {
+      if (o.hp <= 0 || o.hp >= o.maxHp) continue;
+      if (dist2(o.x, o.y, sh.x, sh.y) > R2) continue;
+      const amt = Math.round(o.maxHp * (o.isBoss ? 0.015 : o === sh ? 0.03 : 0.06));
+      o.hp = Math.min(o.maxHp, o.hp + amt);
+      o.healFx = 0.5;
+      if (n++ < 4) addFloater(o.x, o.y - 8, `+${amt}`, "rgba(120,255,160,0.95)", false);
+    }
+    sh.healFx = 0.7;
+    addHitRing(sh.x, sh.y, "rgba(120,255,170,0.75)", true);
   }
 
   function confirmHighRarityReroll(actionName, unit, extraCostText="") {
@@ -2627,14 +2576,12 @@ export async function initEngine() {
   // ---------------- Combat logic ----------------
 
   function enemyProgress(en) {
-    const P = rectPerimeter(state.board.path);
-    return en.laps + clamp(en.dist/P, 0, 1) + (en.rushing?10:0);
+    return (en.prog || 0) + (en.rushing ? 10 : 0);
   }
 
   function pressureProgress(en) {
     if (en.rushing) return 1;
-    const P = rectPerimeter(state.board.path);
-    return clamp((en.laps + clamp(en.dist/P,0,1)) / Math.max(1,en.maxLaps||1), 0, 1);
+    return clamp(en.prog || 0, 0, 1);
   }
 
   function berserkerScore(en) { let s=enemyProgress(en); if(en.isBoss) s+=1000; else if(en.type===ENEMY_TYPES.ELITE) s+=100; return s; }
@@ -2936,6 +2883,23 @@ export async function initEngine() {
     for (const en of state.enemies) {
       if (en.hp>0) { alive.push(en); continue; }
       if (!en.diedToCore&&en.lastHitKey) recordKill(en.lastHitKey);
+      if (!en.diedToCore && !en.escaped) {
+        // 공성 망치: 고블린 3 하차 / 분열 특성: 졸개 2 분열
+        const kids = en.kind === "RAM" ? ["GOBLIN", "GOBLIN", "GOBLIN"]
+                   : (en.affixes && en.affixes.includes("SPLIT")) ? (en.kind === "WOLF" ? ["WOLF", "WOLF"] : ["GOBLIN", "GOBLIN"]) : null;
+        if (kids) {
+          for (const k of kids) alive.push(createEnemyUnit({ kind: k, affixes: [] }, en.gate, en));
+          if (state.wave) { state.wave.totalToSpawn += kids.length; state.wave.totalSpawned += kids.length; }
+          addFloater(en.x, en.y - 14, en.kind === "RAM" ? "하차!" : "분열!", "rgba(220,160,255,0.95)", true);
+        }
+        if (en.kind === "TREASURE") {
+          let txt = "+일반2"; state.econ.tickets.common += 2;
+          if (Math.random() < 0.3) { state.econ.tickets.rare += 1; txt += " +레어1"; }
+          state.msg = { text: `💰 보물 획득! ${txt}`, t: 1.4 };
+          addPuff(en.x, en.y, "rgba(255,212,59,0.95)", 2.0);
+          syncTopUI();
+        }
+      }
       const c=en.color||"rgba(255,255,255,0.9)";
       const power=en.isBoss?3.0:(en.type===ENEMY_TYPES.ELITE?1.8:1.0);
       addPuff(en.x,en.y,c,power); addHitRing(en.x,en.y,c,en.isBoss||en.type===ENEMY_TYPES.ELITE);
@@ -3027,8 +2991,14 @@ export async function initEngine() {
 
   function updateEnemies(dt) {
     const core=state.board.core;
-    const P=rectPerimeter(state.board.path);
+    const ring=state.board.ring, RP=rectPerimeter(ring);
     for (const en of state.enemies) {
+      if (en.hp<=0) continue;
+      if (en.healFx) en.healFx=Math.max(0,en.healFx-dt);
+      // 정예 특성: 재생
+      if (en.affixes && en.affixes.includes("REGEN") && en.hp<en.maxHp) en.hp=Math.min(en.maxHp, en.hp+en.maxHp*0.03*dt);
+      // 주술사: 주기적 치유
+      if (en.kind==="SHAMAN") { en.healT-=dt; if (en.healT<=0) { en.healT=1.6; shamanHeal(en); } }
       for (const s of en.slows) s.t-=dt;
       en.slows=en.slows.filter((s)=>s.t>0);
       if (en.ricochetPopupCd!=null) en.ricochetPopupCd=Math.max(0,en.ricochetPopupCd-dt);
@@ -3048,13 +3018,30 @@ export async function initEngine() {
       if (en.curseT>0) { en.curseT-=dt; if(en.curseT<=0){en.curseMul=1.0;en.curseT=0;} }
       let slowMul=1.0;
       if (en.slows.length>0) { slowMul=1.0; for (const s of en.slows) slowMul=Math.min(slowMul,s.factor); }
-      const spd=en.speed*slowMul;
+      let spd=en.speed*slowMul;
+      if (en.affixes && en.affixes.includes("FRENZY") && en.hp<en.maxHp*0.5) spd*=1.7;
       if (en.pendingCoreHit) { en.hitFlash=Math.max(0,en.hitFlash-dt*6); continue; }
       if (!en.rushing) {
-        en.dist+=spd*dt;
-        if (en.dist>=P) { en.dist-=P; en.laps+=1; if(en.laps>=en.maxLaps) en.rushing=true; }
-        const p=pointOnRect(state.board.path,en.dist);
-        en.x=p.x; en.y=p.y;
+        const rt=state.board.routes[en.gate]||state.board.routes.N;
+        if (en.phase==="route") {
+          en.dist+=spd*dt;
+          if (en.dist>=rt.len) { en.phase="ring"; en.ringTravel=en.dist-rt.len; en.dist=rt.len; }
+          else { const p=routePoint(rt,en.dist); en.x=p.x; en.y=p.y; }
+        } else en.ringTravel+=spd*dt;
+        if (en.phase==="ring") {
+          en.laps=Math.floor(en.ringTravel/RP);
+          if (en.laps>=en.maxLaps) {
+            if (en.kind==="TREASURE") {
+              en.escaped=true; en.diedToCore=true; en.hp=0;
+              addPuff(en.x,en.y,"rgba(255,212,59,0.8)",1.2);
+              state.msg={text:"보물 고블린이 도망쳤다…",t:1.2};
+              continue;
+            }
+            en.rushing=true;
+          }
+          const p=pointOnRect(ring, rt.ringStart+en.ringTravel); en.x=p.x; en.y=p.y;
+        }
+        en.prog=(Math.min(Math.max(0,en.dist),rt.len)+en.ringTravel)/(rt.len+RP*en.maxLaps);
       } else {
         const vx=core.x-en.x, vy=core.y-en.y;
         const len=Math.hypot(vx,vy)||1; const rs=spd*1.25;
@@ -3092,22 +3079,15 @@ export async function initEngine() {
     if (state.roundPhase!=="RUN"||!state.wave) return;
     const w=state.wave;
     w.elapsed+=dt;
-    while (!w.doneSpawning && w.elapsed>=w.next) {
-      if (w.page<w.pages) {
-        // ✅ 웨이브 타입에 맞는 적 타입 선택
-        const et = pickEnemyTypeForWave(w.waveType||WAVE_TYPE.NORMAL, w.stage, w.page, w.spawnedInPage);
-        spawnEnemy(et, w.waveType);
-        w.spawnedInPage++; w.totalSpawned++;
-        if (w.spawnedInPage>=w.pageSize) {
-          w.page++; w.spawnedInPage=0;
-          if (w.page<w.pages) w.next=w.elapsed+w.pageGap;
-          else { if(w.boss) w.next=w.elapsed+w.bossDelay; else w.doneSpawning=true; }
-        } else { w.next=w.elapsed+w.spawnEvery; }
-      } else {
-        if (w.boss&&!w.bossSpawned) { spawnBoss(); w.bossSpawned=true; w.totalSpawned++; }
-        w.doneSpawning=true;
-      }
+    while (w.idx<w.events.length && w.events[w.idx].t<=w.elapsed) {
+      const ev=w.events[w.idx++];
+      const en=createEnemyUnit(ev.u, ev.gate);
+      state.enemies.push(en);
+      w.totalSpawned++;
+      if (en.isBoss) { w.bossSpawned=true; state.msg={text:"👑 오우거 군주 출현!",t:1.6}; }
+      else if (en.champion) state.msg={text:"⭐ 정예 대장 출현!",t:1.3};
     }
+    if (w.idx>=w.events.length) w.doneSpawning=true;
     if (w.doneSpawning&&state.enemies.length===0) clearStage(w.stage);
   }
 
@@ -3121,7 +3101,7 @@ export async function initEngine() {
       if (p.y < -10) p.y = logical.h + 10;
       if (p.y > logical.h + 10) p.y = -10;
     }
-    if (state.pathShiftAnim) { state.pathShiftAnim.t+=dt; if(state.pathShiftAnim.t>=state.pathShiftAnim.dur) state.pathShiftAnim=null; }
+    if (state.gateOpenFx) { state.gateOpenFx.t-=dt; if (state.gateOpenFx.t<=0) state.gateOpenFx=null; }
     for (const b of state.beams) { b.t-=dt; b.prog=clamp(1-(b.t/(b.dur||0.18)),0,1); }
     state.beams=state.beams.filter((b)=>b.t>0);
     for (const r of state.rings) { r.t-=dt; if (r.grow) r.r+=r.grow*dt; }
@@ -3178,6 +3158,7 @@ export async function initEngine() {
   }
   let _staticLayer = null, _sceneLayer = null, _sceneKey = "";
   const _spriteCache = new Map();
+  function invalidateSceneLayer() { _sceneLayer = null; _sceneKey = ""; }
   function invalidateRenderCaches() { _staticLayer = null; _sceneLayer = null; _sceneKey = ""; _spriteCache.clear(); }
   // 정적 레이어(배경+보드)와 장면 레이어(정적+흙길)를 하나로 합쳐 프레임당 큰 drawImage는 1회만
   function ensureStaticLayer() {
@@ -3447,25 +3428,14 @@ export async function initEngine() {
 
   function drawBackground() {
     ensureStaticLayer();
-    const p = currentPathRect();
-    if (state.pathShiftAnim) {
-      // 경로 이동 중: 정적 레이어 + 간이 흙길 (매 프레임 재생성 방지)
-      ctx.drawImage(_staticLayer, 0, 0, logical.w, logical.h);
-      ctx.save(); ctx.lineJoin = "round";
-      ctx.lineWidth = 33; ctx.strokeStyle = "rgba(55,38,20,0.45)"; roundRect(ctx, p.x, p.y + 1.5, p.w, p.h, 26); ctx.stroke();
-      ctx.lineWidth = 28; ctx.strokeStyle = "#9a7347"; roundRect(ctx, p.x, p.y, p.w, p.h, 26); ctx.stroke();
-      ctx.lineWidth = 15; ctx.strokeStyle = "rgba(200,160,105,0.45)"; roundRect(ctx, p.x, p.y, p.w, p.h, 26); ctx.stroke();
-      ctx.restore();
-    } else {
-      const key = `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.w},${p.h}`;
-      if (!_sceneLayer || _sceneKey !== key) {
-        const c = makeLayer(canvas.width, canvas.height); const g = c.getContext("2d");
-        g.drawImage(_staticLayer, 0, 0);
-        g.drawImage(buildRoadLayer(p), 0, 0);
-        _sceneLayer = c; _sceneKey = key;
-      }
-      ctx.drawImage(_sceneLayer, 0, 0, logical.w, logical.h);
+    const openKey = GATES.filter((g) => state.stage >= g.openStage).map((g) => g.id).join("");
+    if (!_sceneLayer || _sceneKey !== openKey) {
+      const c = makeLayer(canvas.width, canvas.height); const g = c.getContext("2d");
+      g.drawImage(_staticLayer, 0, 0);
+      g.drawImage(buildRoadLayer(), 0, 0);
+      _sceneLayer = c; _sceneKey = openKey;
     }
+    ctx.drawImage(_sceneLayer, 0, 0, logical.w, logical.h);
     // 떠다니는 꽃가루/반딧불 (은은하게)
     const now = perfNow() / 1000;
     ctx.save();
@@ -3524,46 +3494,74 @@ export async function initEngine() {
   }
 
   // ── 흙길 (경로) ──
-  function buildRoadLayer(p) {
+  function buildRoadLayer() {
     const s = renderScale();
+    const b = state.board;
     const c = makeLayer(canvas.width, canvas.height); const g = c.getContext("2d");
     g.setTransform(s, 0, 0, s, 0, 0);
-    const R = 26, rnd = seededRand(4242);
-    g.lineJoin = "round";
-    g.lineWidth = 33; g.strokeStyle = "rgba(55,38,20,0.45)"; roundRect(g, p.x, p.y + 1.5, p.w, p.h, R); g.stroke();
-    g.lineWidth = 28; g.strokeStyle = "#9a7347"; roundRect(g, p.x, p.y, p.w, p.h, R); g.stroke();
-    g.lineWidth = 15; g.strokeStyle = "rgba(200,160,105,0.45)"; roundRect(g, p.x, p.y, p.w, p.h, R); g.stroke();
-    // 바퀴 자국
-    g.lineWidth = 1.6; g.strokeStyle = "rgba(95,65,35,0.45)";
-    roundRect(g, p.x - 6, p.y - 6, p.w + 12, p.h + 12, R + 6); g.stroke();
-    roundRect(g, p.x + 6, p.y + 6, p.w - 12, p.h - 12, R - 6); g.stroke();
-    // 자갈
-    const P = 2 * (p.w + p.h);
-    for (let i = 0; i < 170; i++) {
-      const pt = pointOnRect(p, rnd() * P);
+    const rnd = seededRand(4242);
+    const R = b.ring;
+    const ringPts = [{ x: R.x, y: R.y }, { x: R.x + R.w, y: R.y }, { x: R.x + R.w, y: R.y + R.h }, { x: R.x, y: R.y + R.h }, { x: R.x, y: R.y }];
+    const polys = [];   // [{pts, open}]
+    for (const gt of GATES) polys.push({ pts: b.routes[gt.id].pts, open: state.stage >= gt.openStage, id: gt.id });
+    const tracePoly = (pts) => { g.beginPath(); g.moveTo(pts[0].x, pts[0].y); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y); };
+    const roads = (filter) => polys.filter(filter);
+    g.lineJoin = "round"; g.lineCap = "round";
+
+    // 닫힌 길: 잡초가 무성한 옛길
+    for (const pl of roads((p) => !p.open)) {
+      tracePoly(pl.pts); g.lineWidth = 22; g.strokeStyle = "rgba(110,90,55,0.35)"; g.stroke();
+      tracePoly(pl.pts); g.lineWidth = 10; g.strokeStyle = "rgba(150,120,80,0.25)"; g.stroke();
+    }
+    // 열린 길 + 포위로
+    const live = roads((p) => p.open).map((p) => p.pts).concat([ringPts]);
+    for (const pts of live) { tracePoly(pts); g.lineWidth = 33; g.strokeStyle = "rgba(55,38,20,0.45)"; g.save(); g.translate(0, 1.5); g.stroke(); g.restore(); }
+    for (const pts of live) { tracePoly(pts); g.lineWidth = 28; g.strokeStyle = "#9a7347"; g.stroke(); }
+    for (const pts of live) { tracePoly(pts); g.lineWidth = 15; g.strokeStyle = "rgba(200,160,105,0.45)"; g.stroke(); }
+    // 포위로: 포석 테두리
+    g.lineWidth = 1.4; g.strokeStyle = "rgba(80,60,40,0.55)"; g.setLineDash([5, 4]);
+    roundRect(g, R.x - 9, R.y - 9, R.w + 18, R.h + 18, 12); g.stroke();
+    g.setLineDash([]);
+
+    // 자갈 / 길가 풀 (선분 따라)
+    const segs = [];
+    for (const pts of live) for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i]]);
+    const totalL = segs.reduce((t, [a2, b2]) => t + Math.hypot(b2.x - a2.x, b2.y - a2.y), 0);
+    const sampleOn = () => {
+      let d = rnd() * totalL;
+      for (const [a2, b2] of segs) {
+        const L = Math.hypot(b2.x - a2.x, b2.y - a2.y);
+        if (d <= L) { const t = d / L; return { x: a2.x + (b2.x - a2.x) * t, y: a2.y + (b2.y - a2.y) * t, horiz: Math.abs(b2.y - a2.y) < 1 }; }
+        d -= L;
+      }
+      return { x: segs[0][0].x, y: segs[0][0].y, horiz: true };
+    };
+    for (let i = 0; i < 220; i++) {
+      const pt = sampleOn();
       const x = pt.x + (rnd() - 0.5) * 22, y = pt.y + (rnd() - 0.5) * 22, r = 0.8 + rnd() * 1.8;
       ell(g, x, y, r, r * 0.75); g.fillStyle = rnd() < 0.5 ? "#7a6a55" : "#c2b49a"; g.fill();
     }
-    // 길가 풀
-    g.lineWidth = 1; g.lineCap = "round";
-    for (let i = 0; i < 260; i++) {
-      const pt = pointOnRect(p, rnd() * P);
-      const side = rnd() < 0.5 ? -1 : 1;
-      const horiz = Math.abs(pt.y - p.y) < 1 || Math.abs(pt.y - (p.y + p.h)) < 1;
-      const x = pt.x + (horiz ? (rnd() - 0.5) * 6 : side * (12 + rnd() * 3));
-      const y = pt.y + (horiz ? side * (12 + rnd() * 3) : (rnd() - 0.5) * 6);
+    g.lineWidth = 1;
+    for (let i = 0; i < 320; i++) {
+      const pt = sampleOn(), side = rnd() < 0.5 ? -1 : 1;
+      const x = pt.x + (pt.horiz ? (rnd() - 0.5) * 6 : side * (12 + rnd() * 3));
+      const y = pt.y + (pt.horiz ? side * (12 + rnd() * 3) : (rnd() - 0.5) * 6);
       g.strokeStyle = rnd() < 0.5 ? "#7aa84a" : "#4f7a30";
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 2, y - 2.5 - rnd() * 3); g.stroke();
     }
-    // 진행 방향 발자국 화살표 (희미하게)
-    g.strokeStyle = "rgba(90,60,30,0.35)"; g.lineWidth = 2;
-    for (let d = 40; d < P; d += 95) {
-      const a = pointOnRect(p, d), b2 = pointOnRect(p, d + 5);
-      const ang = Math.atan2(b2.y - a.y, b2.x - a.x);
-      g.save(); g.translate(a.x, a.y); g.rotate(ang);
-      g.beginPath(); g.moveTo(-4, -4); g.lineTo(1, 0); g.lineTo(-4, 4); g.stroke();
-      g.restore();
-    }
+    // 진행 방향 화살표
+    g.strokeStyle = "rgba(90,60,30,0.38)"; g.lineWidth = 2;
+    const chevrons = (pts, step) => {
+      for (let i = 1; i < pts.length; i++) {
+        const a2 = pts[i - 1], b2 = pts[i], L = Math.hypot(b2.x - a2.x, b2.y - a2.y), ang = Math.atan2(b2.y - a2.y, b2.x - a2.x);
+        for (let d = step * 0.5; d < L - 8; d += step) {
+          g.save(); g.translate(a2.x + Math.cos(ang) * d, a2.y + Math.sin(ang) * d); g.rotate(ang);
+          g.beginPath(); g.moveTo(-4, -4); g.lineTo(1, 0); g.lineTo(-4, 4); g.stroke(); g.restore();
+        }
+      }
+    };
+    for (const pl of roads((p) => p.open)) chevrons(pl.pts, 72);
+    chevrons(ringPts, 54);
     return c;
   }
 
@@ -3613,24 +3611,71 @@ export async function initEngine() {
   }
 
   function drawPath() {
-    const p = currentPathRect();
-    // 적 출현 관문 (경로 시작점)
-    const wt = state.roundPhase === "RUN" ? state.currentWaveType : state.nextWaveType;
-    const wtInfo = WAVE_TYPE_INFO[wt];
-    const rgb = (wtInfo && wt !== WAVE_TYPE.NORMAL) ? hexToRgbStr(wtInfo.color) : "200,60,60";
+    const b = state.board;
     const now = perfNow() / 1000;
-    const sp = pointOnRect(p, 0);
-    ctx.save(); ctx.translate(sp.x, sp.y - 4);
-    blitSprite(getSprite("gate", 30, (g) => drawSpawnGateBody(g)), 0, 0);
-    // 입구 안의 불길한 기운
     const run = state.roundPhase === "RUN";
-    ctx.globalCompositeOperation = "lighter";
-    const ig = ctx.createRadialGradient(0, -2, 0, 0, -2, 12);
-    ig.addColorStop(0, `rgba(${rgb},${run ? 0.55 + 0.2 * Math.sin(now * 5) : 0.25})`); ig.addColorStop(1, `rgba(${rgb},0)`);
-    ctx.fillStyle = ig; ctx.beginPath(); ctx.arc(0, -2, 12, 0, Math.PI * 2); ctx.fill();
+    const plan = run ? state.currentPlan : state.nextPlan;
+    const summary = (!run && plan) ? summarizePlan(plan) : null;
+    for (const gt of GATES) {
+      const gp = b.gatePos[gt.id];
+      const open = state.stage >= gt.openStage;
+      const active = plan ? plan.gates.includes(gt.id) : open;
+      ctx.save(); ctx.translate(gp.x, gp.y - 4);
+      blitSprite(getSprite("gate", 30, (g) => drawSpawnGateBody(g)), 0, 0);
+      if (open) {
+        const fx = state.gateOpenFx && state.gateOpenFx.id === gt.id ? state.gateOpenFx.t : 0;
+        const boss = plan && plan.boss;
+        const rgb = boss ? "170,60,200" : "200,60,60";
+        ctx.globalCompositeOperation = "lighter";
+        const ig = ctx.createRadialGradient(0, -2, 0, 0, -2, 12 + fx * 4);
+        ig.addColorStop(0, `rgba(${rgb},${(run && active ? 0.55 + 0.2 * Math.sin(now * 5) : 0.28) + fx * 0.15})`); ig.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = ig; ctx.beginPath(); ctx.arc(0, -2, 12 + fx * 4, 0, Math.PI * 2); ctx.fill();
+      } else {
+        // 닫힌 성문: 내려진 창살
+        ctx.fillStyle = "rgba(20,14,8,0.85)"; ctx.fillRect(-8, -10, 16, 15);
+        ctx.strokeStyle = "#6b6f75"; ctx.lineWidth = 1.4;
+        for (let i = -6; i <= 6; i += 4) { ctx.beginPath(); ctx.moveTo(i, -10); ctx.lineTo(i, 5); ctx.stroke(); }
+        ctx.beginPath(); ctx.moveTo(-8, -3); ctx.lineTo(8, -3); ctx.stroke();
+      }
+      ctx.restore();
+      if (open) { drawFlame(gp.x - 15, gp.y - 21, 2.6, now, 1.3 + gt.openStage); drawFlame(gp.x + 15, gp.y - 21, 2.6, now, 4.1 + gt.openStage); }
+      else drawGateLock(gp, gt);
+      if (summary && summary[gt.id]) drawGatePreview(gt, gp, summary[gt.id]);
+    }
+  }
+
+  function drawGateLock(gp, gt) {
+    ctx.save();
+    ctx.font = `700 9px ${SERIF}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const t = `${gt.openStage}R`; const w = ctx.measureText(t).width + 8;
+    const x = gp.x, y = gp.y + 13;
+    ctx.fillStyle = "rgba(28,18,9,0.85)"; roundRect(ctx, x - w / 2, y - 6, w, 12, 3); ctx.fill();
+    ctx.strokeStyle = "rgba(230,190,90,0.5)"; ctx.lineWidth = 0.8; roundRect(ctx, x - w / 2, y - 6, w, 12, 3); ctx.stroke();
+    ctx.fillStyle = "rgba(243,230,196,0.75)"; ctx.fillText(t, x, y + 0.5);
     ctx.restore();
-    drawFlame(sp.x - 15, sp.y - 21, 2.6, now, 1.3);
-    drawFlame(sp.x + 15, sp.y - 21, 2.6, now, 4.1);
+  }
+
+  // PREP: 성문 옆 예고 팻말 (어떤 부대가 올지)
+  function drawGatePreview(gt, gp, items) {
+    const b = state.board;
+    ctx.save();
+    ctx.font = `700 11px ${SERIF}`;
+    const parts = items.map(([ic, n]) => `${ic}${n}`);
+    const txt = parts.join(" ");
+    const w = Math.max(44, ctx.measureText(txt).width + 14), h = 32;
+    let x, y;
+    if (gt.id === "N") { x = gp.x + 24; y = gp.y - 16; }          // 성벽 위, 문 오른쪽
+    else if (gt.id === "S") { x = gp.x - w - 24; y = gp.y - 16; } // 성벽 위, 문 왼쪽
+    else if (gt.id === "E") { x = gp.x + 18; y = gp.y - h / 2; }  // 바깥 숲
+    else { x = gp.x - w - 18; y = gp.y - h / 2; }
+    x = clamp(x, 4, logical.w - w - 4); y = clamp(y, 4, logical.h - h - 4);
+    const pulse = 0.5 + 0.5 * Math.sin(perfNow() / 250);
+    drawWoodPanel(x, y, w, h);
+    ctx.fillStyle = `rgba(255,120,90,${0.65 + 0.3 * pulse})`; ctx.font = `800 9px ${SERIF}`; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText(`${gt.name} ▶`, x + 7, y + 4);
+    ctx.font = `700 11px ${SERIF}`; ctx.fillStyle = "#f6e7c1";
+    ctx.fillText(txt, x + 7, y + 16);
+    ctx.restore();
   }
 
   // ── 코어: 성 (킵) ──
@@ -4218,6 +4263,35 @@ export async function initEngine() {
     ctx.save();
     ctx.translate(snap(en.x), snap(en.y));
 
+    // 정예 특성 / 대장 / 치유 오라 (발밑)
+    if (en.champion) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 4 + seed);
+      ctx.save(); ctx.translate(0, r * 0.9); ctx.scale(1, 0.4);
+      const ag = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 2);
+      ag.addColorStop(0, `rgba(255,200,60,${0.35 + 0.2 * pulse})`); ag.addColorStop(1, "rgba(255,200,60,0)");
+      ctx.fillStyle = ag; ctx.beginPath(); ctx.arc(0, 0, r * 2, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+    if (en.affixes && en.affixes.length) {
+      en.affixes.forEach((af, i) => {
+        const col = AFFIXES[af]?.color ?? "#fff";
+        ctx.save(); ctx.translate(0, r * 0.92); ctx.scale(1, 0.42);
+        ctx.rotate(now * (i ? -1.6 : 1.6));
+        ctx.setLineDash([5, 4]); ctx.lineWidth = 2.2 / 0.42 * 0.5;
+        ctx.strokeStyle = col; ctx.globalAlpha = 0.85;
+        ctx.beginPath(); ctx.arc(0, 0, r * (1.15 + i * 0.25), 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      });
+    }
+    if (en.kind === "SHAMAN" || en.healFx > 0) {
+      const hp2 = en.kind === "SHAMAN" ? 0.25 + 0.15 * Math.sin(now * 3 + seed) + (en.healFx || 0) * 0.6 : en.healFx;
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      const hg = ctx.createRadialGradient(0, 0, 0, 0, 0, r * (en.kind === "SHAMAN" ? 2.4 : 1.6));
+      hg.addColorStop(0, `rgba(110,255,160,${clamp(hp2, 0, 0.8)})`); hg.addColorStop(1, "rgba(110,255,160,0)");
+      ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(0, 0, r * 2.4, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
     if (isBoss) {
       const pulse = 0.5 + 0.5 * Math.sin(now * 3 + seed);
       ctx.save(); ctx.translate(0, r * 0.9); ctx.scale(1, 0.4);
@@ -4227,16 +4301,17 @@ export async function initEngine() {
       ctx.restore();
     }
 
-    const step = Math.sin(now * (isBoss ? 5 : isElite ? 8.5 : 11) + seed);
+    const kindCode = { GOBLIN: "M", KNIGHT: "E", OGRE: "B", WOLF: "W", SHAMAN: "S", TREASURE: "T", RAM: "R" }[en.kind] || (isBoss ? "B" : isElite ? "E" : "M");
+    const step = Math.sin(now * (kindCode === "W" ? 16 : kindCode === "R" ? 9 : isBoss ? 5 : isElite ? 8.5 : 11) + seed);
     const hop = Math.abs(step);
-    const lift = hop * r * (isBoss ? 0.06 : 0.14);
+    const lift = hop * r * (kindCode === "R" ? 0.02 : isBoss ? 0.06 : kindCode === "W" ? 0.2 : 0.14);
     ell(ctx, 0, r * 0.92, r * (0.78 - hop * 0.1), r * 0.26); ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.fill();
 
-    const kind = isBoss ? "B" : isElite ? "E" : "M";
+    const kind = kindCode;
     const half = r * 2.5;
     const sp = getSprite(`en|${kind}|${en.color}|${r}`, half, (g) => drawEnemyBody(g, kind, r, en.color));
     ctx.save();
-    ctx.translate(0, -lift); ctx.rotate(step * 0.06);
+    ctx.translate(0, -lift); ctx.rotate(step * (kind === "R" ? 0.015 : 0.06));
     if (face < 0) ctx.scale(-1, 1);
     blitSprite(sp, 0, 0);
     if (flash > 0 && state.vfxEnabled) {
@@ -4255,6 +4330,91 @@ export async function initEngine() {
     const tunicG = (y0, y1) => { const tg = g.createLinearGradient(0, y0, 0, y1); tg.addColorStop(0, hexAdj(color, 35)); tg.addColorStop(0.5, color); tg.addColorStop(1, hexAdj(color, -80)); return tg; };
     const skinG = (cx, cy, rr, L, M, D) => { const sg = g.createRadialGradient(cx - rr * 0.35, cy - rr * 0.4, rr * 0.1, cx, cy, rr * 1.1); sg.addColorStop(0, L); sg.addColorStop(0.55, M); sg.addColorStop(1, D); return sg; };
     g.lineJoin = "round"; g.lineCap = "round";
+
+    if (kind === "W") { // 늑대 기수
+      const fur = g.createLinearGradient(0, -r * 0.2, 0, r * 0.8); fur.addColorStop(0, "#9a9187"); fur.addColorStop(1, "#4a443d");
+      // 꼬리
+      g.beginPath(); g.moveTo(-r * 0.85, r * 0.15); g.quadraticCurveTo(-r * 1.35, -r * 0.05, -r * 1.25, -r * 0.35); g.quadraticCurveTo(-r * 1.1, r * 0.05, -r * 0.8, r * 0.35); g.closePath();
+      g.fillStyle = "#6e665c"; g.fill(); g.strokeStyle = OUT; g.lineWidth = 0.9; g.stroke();
+      // 다리
+      g.strokeStyle = "#3d3832"; g.lineWidth = r * 0.16;
+      for (const lx of [-r * 0.6, -r * 0.35, r * 0.4, r * 0.62]) { g.beginPath(); g.moveTo(lx, r * 0.4); g.lineTo(lx + r * 0.05, r * 0.9); g.stroke(); }
+      // 몸통
+      ell(g, -r * 0.05, r * 0.3, r * 0.92, r * 0.38); g.fillStyle = fur; g.fill(); g.strokeStyle = OUT; g.lineWidth = 1.1; g.stroke();
+      // 머리
+      g.beginPath(); g.moveTo(r * 0.6, r * 0.05); g.lineTo(r * 1.0, -r * 0.35); g.lineTo(r * 1.0, -r * 0.62); g.lineTo(r * 1.12, -r * 0.4); g.lineTo(r * 1.45, -r * 0.05); g.lineTo(r * 1.15, r * 0.25); g.lineTo(r * 0.7, r * 0.45); g.closePath();
+      g.fillStyle = "#857c71"; g.fill(); g.strokeStyle = OUT; g.lineWidth = 1; g.stroke();
+      g.fillStyle = "#ffcf3f"; g.beginPath(); g.arc(r * 1.08, -r * 0.18, r * 0.06, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#f5ecd5"; g.beginPath(); g.moveTo(r * 1.25, r * 0.08); g.lineTo(r * 1.3, r * 0.2); g.lineTo(r * 1.36, r * 0.06); g.closePath(); g.fill();
+      // 안장 + 기수(작은 고블린)
+      g.fillStyle = color; ell(g, -r * 0.1, r * 0.02, r * 0.42, r * 0.16); g.fill(); g.strokeStyle = OUT; g.lineWidth = 0.8; g.stroke();
+      g.save(); g.translate(-r * 0.08, -r * 0.42); drawEnemyBody(g, "M", r * 0.62, color); g.restore();
+      return;
+    }
+
+    if (kind === "S") { // 고블린 주술사
+      // 지팡이 (뒤)
+      g.strokeStyle = "#5c3a1a"; g.lineWidth = r * 0.12; g.beginPath(); g.moveTo(r * 0.65, r * 0.9); g.lineTo(r * 0.78, -r * 1.05); g.stroke();
+      g.save(); g.shadowColor = "#6cff9c"; g.shadowBlur = 8;
+      g.fillStyle = "#9dffc0"; g.beginPath(); g.arc(r * 0.8, -r * 1.18, r * 0.2, 0, Math.PI * 2); g.fill(); g.restore();
+      g.strokeStyle = "#e6be5a"; g.lineWidth = 0.9; g.beginPath(); g.arc(r * 0.8, -r * 1.18, r * 0.26, 0.3, Math.PI * 1.3); g.stroke();
+      // 로브
+      g.beginPath(); g.moveTo(-r * 0.35, -r * 0.15); g.lineTo(-r * 0.68, r * 0.92); g.lineTo(r * 0.62, r * 0.92); g.lineTo(r * 0.38, -r * 0.15); g.closePath();
+      g.fillStyle = tunicG(-r * 0.15, r * 0.92); g.fill(); g.strokeStyle = OUT; g.lineWidth = 1.1; g.stroke();
+      g.strokeStyle = "#e6be5a"; g.lineWidth = 1; g.beginPath(); g.moveTo(-r * 0.66, r * 0.86); g.lineTo(r * 0.6, r * 0.86); g.stroke();
+      g.fillStyle = "#e9dcc0"; for (const [bx, by] of [[-0.12, 0.2], [0.05, 0.32], [0.2, 0.18]]) { g.beginPath(); g.arc(r * bx, r * by, r * 0.06, 0, Math.PI * 2); g.fill(); }
+      // 손
+      g.beginPath(); g.arc(r * 0.66, r * 0.15, r * 0.12, 0, Math.PI * 2); g.fillStyle = "#74ad3c"; g.fill(); g.strokeStyle = OUT; g.lineWidth = 0.8; g.stroke();
+      // 머리 + 두건
+      for (const sx of [-1, 1]) {
+        g.beginPath(); g.moveTo(r * 0.05 + sx * r * 0.36, -r * 0.5); g.lineTo(r * 0.05 + sx * r * 0.92, -r * 0.6); g.lineTo(r * 0.05 + sx * r * 0.4, -r * 0.28); g.closePath();
+        g.fillStyle = "#74ad3c"; g.fill(); g.strokeStyle = OUT; g.lineWidth = 0.9; g.stroke();
+      }
+      ell(g, r * 0.05, -r * 0.36, r * 0.46, r * 0.42); g.fillStyle = skinG(r * 0.05, -r * 0.36, r * 0.46, "#b4dc78", "#74ad3c", "#3d6a1e"); g.fill(); g.strokeStyle = OUT; g.lineWidth = 1; g.stroke();
+      g.beginPath(); g.moveTo(-r * 0.42, -r * 0.3); g.quadraticCurveTo(-r * 0.4, -r * 1.05, r * 0.15, -r * 1.12); g.quadraticCurveTo(r * 0.55, -r * 0.95, r * 0.52, -r * 0.5); g.quadraticCurveTo(r * 0.1, -r * 0.72, -r * 0.42, -r * 0.3); g.closePath();
+      g.fillStyle = hexAdj(color, -40); g.fill(); g.strokeStyle = OUT; g.lineWidth = 0.9; g.stroke();
+      g.save(); g.shadowColor = "#6cff9c"; g.shadowBlur = 4; g.fillStyle = "#b6ffcf";
+      g.beginPath(); g.arc(r * 0.12, -r * 0.38, r * 0.06, 0, Math.PI * 2); g.arc(r * 0.36, -r * 0.38, r * 0.06, 0, Math.PI * 2); g.fill(); g.restore();
+      return;
+    }
+
+    if (kind === "T") { // 보물 고블린
+      // 보따리 (등 뒤)
+      const sg2 = g.createRadialGradient(-r * 0.7, -r * 0.25, r * 0.1, -r * 0.55, -r * 0.05, r * 0.75);
+      sg2.addColorStop(0, "#c9a06a"); sg2.addColorStop(1, "#6b4a26");
+      ell(g, -r * 0.55, -r * 0.05, r * 0.68, r * 0.62); g.fillStyle = sg2; g.fill(); g.strokeStyle = OUT; g.lineWidth = 1.1; g.stroke();
+      g.strokeStyle = "#4a3018"; g.lineWidth = r * 0.08; g.beginPath(); g.moveTo(-r * 0.95, -r * 0.5); g.lineTo(-r * 0.2, -r * 0.62); g.stroke();
+      g.fillStyle = "#ffd43b"; g.strokeStyle = "#8a5a12"; g.lineWidth = 0.7;
+      for (const [cx2, cy2] of [[-0.75, -0.62], [-0.5, -0.72], [-0.3, -0.6], [-0.6, -0.5]]) { g.beginPath(); g.arc(r * cx2, r * cy2, r * 0.12, 0, Math.PI * 2); g.fill(); g.stroke(); }
+      g.save(); g.translate(r * 0.15, 0); drawEnemyBody(g, "M", r, color); g.restore();
+      return;
+    }
+
+    if (kind === "R") { // 공성 망치
+      const wood = (y0, y1) => { const wg = g.createLinearGradient(0, y0, 0, y1); wg.addColorStop(0, "#b07a45"); wg.addColorStop(1, "#5a3a1a"); return wg; };
+      // 바퀴 (뒤)
+      for (const wx of [-r * 0.75, r * 0.55]) { g.beginPath(); g.arc(wx, r * 0.72, r * 0.3, 0, Math.PI * 2); g.fillStyle = "#4a3018"; g.fill(); g.strokeStyle = OUT; g.lineWidth = 1; g.stroke(); }
+      // 차체
+      roundRect(g, -r * 1.15, r * 0.05, r * 2.1, r * 0.6, r * 0.08); g.fillStyle = wood(r * 0.05, r * 0.65); g.fill(); g.strokeStyle = OUT; g.lineWidth = 1.1; g.stroke();
+      // 지붕 (가죽 덮개)
+      g.beginPath(); g.moveTo(-r * 1.25, r * 0.08); g.lineTo(-r * 0.15, -r * 0.85); g.lineTo(r * 1.05, r * 0.08); g.closePath();
+      const rg = g.createLinearGradient(0, -r * 0.85, 0, r * 0.1); rg.addColorStop(0, hexAdj(color, 30)); rg.addColorStop(1, "#3b2614");
+      g.fillStyle = rg; g.fill(); g.strokeStyle = OUT; g.lineWidth = 1.1; g.stroke();
+      g.strokeStyle = "rgba(30,18,8,0.6)"; g.lineWidth = 0.8;
+      for (let i = 1; i < 5; i++) { const t = i / 5; g.beginPath(); g.moveTo(-r * 1.25 + t * r * 1.1, r * 0.08 - t * r * 0.93); g.lineTo(-r * 1.25 + t * r * 1.1 + r * 1.2 * (1 - t) * 0.0 + r * 0.02, r * 0.08); g.stroke(); }
+      // 망치 통나무 + 쇠머리
+      roundRect(g, -r * 0.3, r * 0.15, r * 1.75, r * 0.26, r * 0.12); g.fillStyle = wood(r * 0.15, r * 0.41); g.fill(); g.strokeStyle = OUT; g.lineWidth = 0.9; g.stroke();
+      g.beginPath(); g.moveTo(r * 1.3, r * 0.08); g.lineTo(r * 1.62, r * 0.28); g.lineTo(r * 1.3, r * 0.48); g.closePath();
+      g.fillStyle = "#9aa1ac"; g.fill(); g.strokeStyle = OUT; g.lineWidth = 0.9; g.stroke();
+      // 바퀴 (앞)
+      for (const wx of [-r * 0.55, r * 0.75]) {
+        g.beginPath(); g.arc(wx, r * 0.78, r * 0.3, 0, Math.PI * 2); g.fillStyle = "#7a5230"; g.fill(); g.strokeStyle = OUT; g.lineWidth = 1.1; g.stroke();
+        g.strokeStyle = "#3b2614"; g.lineWidth = 1;
+        for (let i = 0; i < 4; i++) { const a = i * Math.PI / 4; g.beginPath(); g.moveTo(wx + Math.cos(a) * r * 0.27, r * 0.78 + Math.sin(a) * r * 0.27); g.lineTo(wx - Math.cos(a) * r * 0.27, r * 0.78 - Math.sin(a) * r * 0.27); g.stroke(); }
+        g.beginPath(); g.arc(wx, r * 0.78, r * 0.07, 0, Math.PI * 2); g.fillStyle = "#9aa1ac"; g.fill();
+      }
+      return;
+    }
 
     if (kind === "M") { // 고블린
       const L = "#b4dc78", M = "#74ad3c", D = "#3d6a1e";
@@ -4395,6 +4555,13 @@ export async function initEngine() {
     ctx.fillStyle = hg; ctx.fillRect(x, y, barW * hpPct, barH);
     ctx.strokeStyle = en.isBoss ? "#e6be5a" : "#6b4a26"; ctx.lineWidth = en.isBoss ? 1.3 : 0.9;
     roundRect(ctx, x - 1.5, y - 1.5, barW + 3, barH + 3, 2); ctx.stroke();
+    if (en.affixes && en.affixes.length) {
+      en.affixes.forEach((af, i) => {
+        ctx.beginPath(); ctx.arc(x - 6 - i * 7, y + barH / 2, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = AFFIXES[af]?.color ?? "#fff"; ctx.fill(); ctx.strokeStyle = "#1c1209"; ctx.lineWidth = 1; ctx.stroke();
+      });
+    }
+    if (en.champion) { ctx.strokeStyle = "#ffd43b"; ctx.lineWidth = 1.2; roundRect(ctx, x - 1.5, y - 1.5, barW + 3, barH + 3, 2); ctx.stroke(); }
     if (en.isBoss) { // 보스 명패
       ctx.fillStyle = "#e6be5a"; ctx.beginPath(); ctx.moveTo(x - 5, y + barH / 2); ctx.lineTo(x - 1, y - 2); ctx.lineTo(x - 1, y + barH + 2); ctx.closePath(); ctx.fill();
       ctx.beginPath(); ctx.moveTo(x + barW + 5, y + barH / 2); ctx.lineTo(x + barW + 1, y - 2); ctx.lineTo(x + barW + 1, y + barH + 2); ctx.closePath(); ctx.fill();
@@ -4665,20 +4832,17 @@ export async function initEngine() {
 
   function drawHUD() {
     ctx.save();
-    const wt = state.roundPhase==="RUN" ? state.currentWaveType : state.nextWaveType;
-    const wtInfo = WAVE_TYPE_INFO[wt];
+    const plan = state.roundPhase==="RUN" ? state.currentPlan : state.nextPlan;
 
     ctx.fillStyle="rgba(255,255,255,0.80)"; ctx.font="700 14px ui-sans-serif, system-ui";
     ctx.textAlign="left"; ctx.textBaseline="top";
     const y0=14, x0=14;
     let hotA=0, hotC=0;
     for (const v of state.hotZones.values()) { if(v==="ASPD") hotA++; else if(v==="CRIT") hotC++; }
-    const shiftText=`SHIFT ${dirArrow(state.shiftDir)}`;
+
     const ha=state.hotAspdBonus??HOTZONE_ASPD_BONUS_BASE, hc=state.hotCritBonus??HOTZONE_CRIT_BONUS_BASE;
     const hotText=`HOT: 공속+${Math.round(ha*100)}%(${hotA}) / 치명+${Math.round(hc*100)}%p(${hotC})`;
 
-    // ✅ 웨이브 타입 라벨 HUD에 표시
-    const waveLabel = (wt!==WAVE_TYPE.NORMAL&&wtInfo) ? ` ·  ${getWaveTypeIcon(wt)} ${wtInfo.name}` : "";
 
     // HUD 정보 패널 (좌상단 — 보드 왼쪽 여백 안에 맞춤)
     const panelW = Math.max(112, state.board.gridX - 16 - 12 - 19 - 10 - x0 + 6);
@@ -4690,22 +4854,17 @@ export async function initEngine() {
       accent = "#ff6b6b";
     } else if (state.roundPhase==="PREP") {
       lines.push([`준비 중 · ${Math.ceil(state.prepTimer)}s`, F1, "#f6e7c1"]);
-      lines.push([`다음: ${isBossRound(state.stage)?"보스전":"일반 라운드"}`, F2, isBossRound(state.stage)?"#ff8a7a":"rgba(243,230,196,0.85)"]);
-      if (wt!==WAVE_TYPE.NORMAL&&wtInfo) lines.push([`${getWaveTypeIcon(wt)} ${wtInfo.name}`, F2, wtInfo.color]);
+      lines.push([`다음: ${isBossRound(state.stage)?"보스전":plan&&plan.champion?"정예 대장":"일반 라운드"}`, F2, isBossRound(state.stage)?"#ff8a7a":plan&&plan.champion?"#ffd43b":"rgba(243,230,196,0.85)"]);
+      if (plan) lines.push([`출격: ${plan.gates.map(gateName).join("·")}`, F3, "rgba(255,160,130,0.85)"]);
       drawPrepCountdown();
     } else if (state.wave) {
       const ww=state.wave;
-      const pageText=ww.page<ww.pages?`${ww.page+1}/${ww.pages}`:`${ww.pages}/${ww.pages}`;
-      const typed = wt!==WAVE_TYPE.NORMAL&&wtInfo;
-      if (typed) accent = wtInfo.color;
-      lines.push([`WAVE ${pageText}`, F1, typed ? wtInfo.color : "#f6e7c1"]);
-      if (typed) lines.push([`${getWaveTypeIcon(wt)} ${wtInfo.name}`, F2, wtInfo.color]);
+      lines.push([`ROUND ${ww.stage}`, F1, "#f6e7c1"]);
       lines.push([`남은 적 ${state.enemies.length}`, F2, "rgba(243,230,196,0.85)"]);
       if (ww.boss) { lines.push([`BOSS ${ww.bossSpawned?"등장!":"대기"}`, F2, "#ff8a7a"]); accent = "#d6332a"; }
       lines.push(["__bar__", F3, ""]);
     }
     if (!state.gameOver) {
-      lines.push([shiftText, F3, "rgba(243,230,196,0.6)"]);
       lines.push([`HOT ⚡+${Math.round(ha*100)}% ×${hotA}`, F3, "rgba(165,216,255,0.75)"]);
       lines.push([`HOT ✦+${Math.round(hc*100)}%p ×${hotC}`, F3, "rgba(255,224,102,0.75)"]);
     }
@@ -4716,7 +4875,7 @@ export async function initEngine() {
     ctx.fillStyle = accent; roundRect(ctx, x0 - 3, y0 + 1, 2.5, panelH - 14, 1.2); ctx.fill();
     let ly = y0;
     for (const [t, f, col] of lines) {
-      if (t === "__bar__") { drawWaveProgressBar(state.wave, wt, wtInfo, x0 + 3, ly + 2, panelW - 16); ly += lh(f); continue; }
+      if (t === "__bar__") { drawWaveProgressBar(state.wave, null, null, x0 + 3, ly + 2, panelW - 16); ly += lh(f); continue; }
       ctx.font = f; ctx.fillStyle = col; ctx.textAlign = "left"; ctx.textBaseline = "top";
       let txt = t; while (txt.length > 4 && ctx.measureText(txt).width > panelW - 14) txt = txt.slice(0, -2) + "…";
       ctx.fillText(txt, x0 + 3, ly);
@@ -4782,7 +4941,7 @@ export async function initEngine() {
     const killed=Math.max(0, spawned-state.enemies.length);
     const progress=clamp(killed/total, 0, 1);
     const spawnProgress=clamp(spawned/total, 0, 1);
-    const col = (wt!==WAVE_TYPE.NORMAL&&wtInfo) ? wtInfo.color : "#e6be5a";
+    const col = ww.boss ? "#d6332a" : "#e6be5a";
     ctx.save();
     ctx.font = `700 9px ${SERIF}`; ctx.textAlign = "right"; ctx.textBaseline = "middle";
     const label = `${killed}/${total}`;
@@ -4880,22 +5039,27 @@ export async function initEngine() {
     const rarities=[ITEM_RARITY.NORMAL,ITEM_RARITY.MAGIC,ITEM_RARITY.RARE,ITEM_RARITY.LEGENDARY,ITEM_RARITY.UNIQUE,ITEM_RARITY.MYTHIC];
     const towerList=Object.entries(UNIT_DEFS).map(([type,def])=>`<li><b>${safeText(def.name)}</b> - ${safeText(def.desc)}</li>`).join("");
     const optionList=Object.values(OPTION_KIND).map((k)=>`<li><b>${safeText(optionKindName(k))}</b> - ${safeText(optionDescription(k))}</li>`).join("");
-    const waveTypeList=Object.values(WAVE_TYPE).filter(t=>t!==WAVE_TYPE.NORMAL).map((t)=>{
-      const info=WAVE_TYPE_INFO[t]; return `<li><b style="color:${info.color}">${getWaveTypeIcon(t)} ${info.name}</b>: ${info.desc}</li>`;
-    }).join("");
+    const enemyList=Object.values(ENEMY_KINDS).map((k)=>`<li><b>${k.icon} ${safeText(k.name)}</b>: ${safeText(k.desc)}</li>`).join("");
+    const affixList=Object.values(AFFIXES).map((a)=>`<li><b style="color:${a.color}">● ${safeText(a.name)}</b>: ${safeText(a.desc)}</li>`).join("");
+    const gateList=GATES.map((g)=>`${g.name}(${g.openStage}R)`).join(" → ");
     return `
       <h3>게임 하는 법</h3>
       <ul>
         <li><b>빈 칸 클릭</b> → 타워 뽑기 (일반 티켓)</li>
         <li><b>타워 클릭</b> → 개조/각성/리롤/전설리롤</li>
-        <li><b>매 스테이지 PREP</b>: 레일이 1칸 SHIFT됩니다.</li>
+        <li><b>고정 맵</b>: 적은 성문 → 골목길 → <b>성 둘레 포위로</b>를 몇 바퀴 돈 뒤 성채로 돌격합니다.</li>
+        <li><b>성문 개방</b>: ${gateList}. 동문·서문은 짧은 지름길!</li>
+        <li><b>PREP</b>: 성문 옆 팻말로 다음 웨이브 편성을 미리 볼 수 있습니다.</li>
         <li><b>HOT ZONE</b>: 파랑=공속, 골드=치명 (이번 스테이지)</li>
         <li><b>같은 타워 연속 리롤</b> → ${REROLL_STREAK_NEED}회 후 SPECIAL PICK!</li>
         <li><b>10라운드마다 보스전</b> - 전설 티켓 획득</li>
       </ul>
       <hr />
-      <h3>🌊 웨이브 타입 (5라운드 이후 등장)</h3>
-      <ul>${waveTypeList}</ul>
+      <h3>⚔ 적 병종</h3>
+      <ul>${enemyList}</ul>
+      <h3>✦ 정예 특성 (8라운드 이후)</h3>
+      <ul>${affixList}</ul>
+      <p class="small">5라운드마다 <b>정예 대장</b>, 10라운드마다 <b>오우거 군주</b>가 등장합니다.</p>
       <hr />
       <h3>티켓</h3>
       <ul>
