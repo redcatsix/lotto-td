@@ -680,3 +680,176 @@ hr{border:none;border-top:1px solid rgba(255,255,255,0.10);margin:12px 0;}
   .skill-detail { width: 100% !important; }
   .skill-tree-wrap { min-height: 420px; }
 }
+
+/* =====================================================
+   🏰 중세 테마 (어두운 목재 + 금테 + 양피지)
+   ===================================================== */
+:root{
+  --bg0:#24180d;
+  --bg1:#100a05;
+  --text:#f3e6c4;
+  --muted:rgba(243,230,196,0.72);
+  --wood-hi:#6b4523;
+  --wood:#4a2f18;
+  --wood-dk:#2b1a0d;
+  --gold:#c9a14a;
+  --gold-hi:#ecd08a;
+  --serif: Georgia, "Noto Serif KR", "Nanum Myeongjo", "Times New Roman", serif;
+  --wood-grain: repeating-linear-gradient(176deg, rgba(0,0,0,0) 0 9px, rgba(20,10,4,0.18) 9px 10px, rgba(0,0,0,0) 10px 23px);
+}
+
+body{
+  background:
+    radial-gradient(1100px 600px at 50% -10%, rgba(120,80,40,0.35) 0%, rgba(0,0,0,0) 60%),
+    var(--wood-grain),
+    linear-gradient(180deg, #2a1b0e, #120b05);
+  font-family: var(--serif);
+}
+
+/* 상단 바: 나무 판자 */
+#top-ui{
+  background: var(--wood-grain), linear-gradient(180deg, #5a3a1f, #3a2412);
+  border-bottom: 2px solid var(--gold);
+  box-shadow: 0 3px 0 #1a0f06, 0 10px 24px rgba(0,0,0,0.55);
+  backdrop-filter: none;
+}
+
+.pill, .badge, .badge.xp, .skill-xp{
+  background: linear-gradient(180deg, #2f1d0e, #1e1208);
+  border: 1px solid rgba(201,161,74,0.65);
+  box-shadow: inset 0 1px 0 rgba(255,220,150,0.10), 0 1px 0 rgba(0,0,0,0.5);
+  border-radius: 6px;
+}
+.badge.normal{color:#d6d0c2; border-color:rgba(201,161,74,0.55);}
+.badge.magic{color:#8fcaff; border-color:rgba(116,192,252,0.55); background:linear-gradient(180deg,#22283a,#151a26);}
+.badge.rare{color:#ffd95a; border-color:rgba(255,212,59,0.6); background:linear-gradient(180deg,#3a2e10,#241c08);}
+.badge.legend{color:#ff8a7a; border-color:rgba(255,107,107,0.6); background:linear-gradient(180deg,#3a1610,#240c08);}
+.badge.clickable:hover{background:linear-gradient(180deg,#46301a,#2c1c0e);}
+.wave-type-badge{background:linear-gradient(180deg,#2f1d0e,#1e1208); border-radius:6px;}
+.wave-type-desc{color:var(--muted);}
+
+/* 버튼: 나무 + 금테 */
+button{
+  font-family: var(--serif);
+  color: var(--text);
+  background: var(--wood-grain), linear-gradient(180deg, var(--wood-hi), var(--wood));
+  border: 1px solid var(--gold);
+  border-radius: 7px;
+  box-shadow: inset 0 1px 0 rgba(255,220,150,0.25), inset 0 -2px 0 rgba(0,0,0,0.25), 0 2px 0 #1a0f06;
+  text-shadow: 0 1px 0 rgba(0,0,0,0.6);
+}
+button:hover{ background: var(--wood-grain), linear-gradient(180deg, #7d522a, #573619); }
+button:active{ background: var(--wood-grain), linear-gradient(180deg, #4a2f18, #3a2412); box-shadow: inset 0 2px 3px rgba(0,0,0,0.4); }
+button:focus-visible{ outline:2px solid var(--gold-hi); }
+#pause-btn.active{ background: linear-gradient(180deg,#8a5a2b,#5c3a1a); border-color:var(--gold-hi); }
+#vfx-btn.active{ background: linear-gradient(180deg,#5a4a20,#3a2f12); border-color:var(--gold-hi); }
+
+#mod-btn{ background: linear-gradient(180deg,#2f4f7a,#1d3352); border-color:#74c0fc; }
+#type-reroll-btn{ background: linear-gradient(180deg,#3a6b3a,#244a24); border-color:#8fd18f; }
+#awaken-btn{ background: linear-gradient(180deg,#8a2a22,#5c1712); border-color:#ff8a7a; }
+#reroll-btn{ background: linear-gradient(180deg,#6b5a40,#4a3c28); border-color:#d6c7a0; }
+#legend-reroll-btn{ background: linear-gradient(180deg,#5a3a8a,#3a2460); border-color:#c0a8ff; }
+#mod-accept-btn{ background: linear-gradient(180deg,#3a6b3a,#244a24); border-color:#8fd18f; color:#d8ffd0; }
+#mod-cancel-btn{ background: linear-gradient(180deg,#8a2a22,#5c1712); border-color:#ff8a7a; }
+
+/* 캔버스 액자 */
+#gameCanvas{
+  border-radius: 8px;
+  border: 3px solid #6b4523;
+  background: #46732d;
+  box-shadow: 0 0 0 1px var(--gold), 0 0 0 4px #2b1a0d, 0 18px 50px rgba(0,0,0,0.65);
+}
+#gameCanvas:focus-within, #gameCanvas:active{
+  box-shadow: 0 0 0 1px var(--gold-hi), 0 0 0 4px #2b1a0d, 0 18px 50px rgba(0,0,0,0.65);
+}
+
+/* 사이드 패널 */
+.side-card, #shop-panel{
+  background: var(--wood-grain), linear-gradient(180deg, #46301a, #2b1a0d);
+  border: 2px solid #7a5a2e;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgba(236,208,138,0.18), 0 10px 28px rgba(0,0,0,0.55);
+  backdrop-filter: none;
+}
+.side-card:hover{ border-color: var(--gold); }
+.side-title{ font-family: var(--serif); color: var(--gold-hi); text-shadow: 0 1px 0 #000; letter-spacing: 0.5px; }
+.side-section-title{ color: rgba(236,208,138,0.75); border-bottom: 1px solid rgba(201,161,74,0.3); }
+.small{ color: var(--muted); }
+
+/* 상점 아이템: 양피지 카드 */
+.shop-item{
+  background: linear-gradient(180deg, #f1e2bd, #dcc495);
+  border: 1px solid #8a6a3a;
+  color: #3b2412;
+  border-radius: 6px;
+  text-shadow: none;
+  box-shadow: inset 0 0 12px rgba(120,80,30,0.25), 0 2px 0 rgba(0,0,0,0.35);
+}
+.shop-item:not(:disabled):hover{ background: linear-gradient(180deg, #f8ebc9, #e4cea2); box-shadow: inset 0 0 12px rgba(120,80,30,0.2), 0 3px 8px rgba(0,0,0,0.4); }
+.shop-item .shop-title{ color:#3b2412; }
+.shop-desc{ color: rgba(59,36,18,0.78); }
+.shop-item--common{ border-left: 4px solid #8d877a; }
+.shop-item--rare{ border-left: 4px solid #c99a1a; }
+.shop-item--legend{ border-left: 4px solid #b8322a; }
+.shop-item--common:not(:disabled):hover{ border-left-color:#5f594d; background: linear-gradient(180deg, #f8ebc9, #e4cea2); }
+.shop-item--rare:not(:disabled):hover{ border-left-color:#a37a0a; background: linear-gradient(180deg, #f8ebc9, #e4cea2); }
+.shop-item--legend:not(:disabled):hover{ border-left-color:#8b1a1a; background: linear-gradient(180deg, #f8ebc9, #e4cea2); }
+.shop-cost-badge--common{ background:#5f594d; color:#f3e6c4; border-color:#3b362e; }
+.shop-cost-badge--rare{ background:#a37a0a; color:#fff6d0; border-color:#6b4f05; }
+.shop-cost-badge--legend{ background:#8b1a1a; color:#ffe3dc; border-color:#5c0f0f; }
+.shop-scroll{ scrollbar-color: rgba(201,161,74,0.5) transparent; }
+.shop-scroll::-webkit-scrollbar-thumb{ background: rgba(201,161,74,0.5); }
+
+/* 성채 HP (상단) */
+.core-hp-bar-wrap{ background:#1c1209; border:1px solid rgba(201,161,74,0.6); border-radius:3px; }
+.core-hp-bar-fill{ border-radius:2px; background: linear-gradient(180deg, #8fd162, #4f8a2a); }
+.core-hp-bar-fill.warning{ background: linear-gradient(180deg, #f2c55a, #c08a12); }
+.core-hp-bar-fill.danger{ background: linear-gradient(180deg, #ff6b5a, #a51d12); }
+
+/* DPS 목록 */
+.dps-row{ background: rgba(20,12,5,0.45); border: 1px solid rgba(201,161,74,0.35); border-radius: 8px; }
+.dps-row:hover{ border-color: var(--gold); }
+.dps-rank{ color: var(--gold-hi); }
+.dps-bar{ background:#1c1209; border:1px solid rgba(201,161,74,0.4); border-radius:3px; }
+.dps-bar-fill{ border-radius:2px; background: linear-gradient(90deg, #c9a14a, #e8590c); }
+
+/* 메뉴/툴팁/모달 */
+.menu, .modal, .skill-node-panel{
+  background: var(--wood-grain), linear-gradient(180deg, rgba(58,36,18,0.98), rgba(32,20,9,0.98));
+  border: 2px solid var(--gold);
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgba(236,208,138,0.15), 0 16px 48px rgba(0,0,0,0.7);
+  backdrop-filter: none;
+}
+.menu h4, .modal-title, #tt-title, .snp-title, .sc-title{ font-family: var(--serif); color: var(--gold-hi); text-shadow: 0 1px 0 #000; }
+.modal-header{ border-bottom: 1px solid rgba(201,161,74,0.35); }
+.modal-body{ color: var(--text); }
+.menu .hint, #tt-sub{ color: var(--muted); }
+#tt-options, #tt-buffs{ border-top-color: rgba(201,161,74,0.3); }
+#tt-close, .snp-close-btn{ background:none; border:none; box-shadow:none; color: rgba(243,230,196,0.6); }
+.tt-buff-btn{ background: rgba(20,12,5,0.5); border-color: rgba(201,161,74,0.4); color: var(--text); box-shadow:none; }
+.tt-buff-btn:not(:disabled):hover{ background: rgba(60,38,18,0.8); }
+.mod-preview-banner{ background: rgba(116,192,252,0.12); border-color: rgba(116,192,252,0.4); }
+.mod-opt-row{ background: rgba(20,12,5,0.4); border-left-color: rgba(201,161,74,0.4); }
+.modal-overlay{ background: rgba(10,6,2,0.65); }
+hr{ border-top-color: rgba(201,161,74,0.3); }
+.special-card{ background: var(--wood-grain), linear-gradient(180deg, #4a2f18, #2b1a0d); border: 2px solid #8a6a3a; color: var(--text); box-shadow: inset 0 0 0 1px rgba(236,208,138,0.15), 0 4px 0 #1a0f06; }
+.special-card:hover{ background: var(--wood-grain), linear-gradient(180deg, #5a3a20, #3a2412); }
+.sc-sub, .sc-opts{ color: rgba(243,230,196,0.82); }
+.sc-tag{ background:#1e1208; color:#f3e6c4; border-color:#8a6a3a; }
+.sc-opts{ border-top-color: rgba(201,161,74,0.3); }
+.gameover-stat{ background: rgba(20,12,5,0.45); border-color: rgba(201,161,74,0.35); }
+.gameover-stat .stat-label{ color: var(--muted); }
+.skill-tab-btn{ box-shadow:none; }
+
+/* 모바일 */
+#mobile-tab-bar{ background: var(--wood-grain), linear-gradient(0deg, #2b1a0d, #4a2f18); border-top: 2px solid var(--gold); }
+.mobile-tab{ background:none; border:none; box-shadow:none; color: rgba(243,230,196,0.55); text-shadow:none; }
+.mobile-tab.active{ color: var(--gold-hi); background: rgba(201,161,74,0.12); }
+@media (max-width: 640px){
+  #side-ui{ background: var(--wood-grain), linear-gradient(180deg, #3a2412, #22150a); border-top: 2px solid var(--gold); }
+  .sheet-handle{ background: rgba(201,161,74,0.6); }
+  .sheet-tab{ background:none; border:none; box-shadow:none; color: rgba(243,230,196,0.5); }
+  .sheet-tab.active{ color: var(--gold-hi); border-bottom: 2px solid var(--gold-hi); }
+  #gameCanvas{ border-left:none; border-right:none; border-radius:0 !important; }
+}
