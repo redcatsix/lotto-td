@@ -4130,41 +4130,166 @@ export async function initEngine() {
     ctx.restore();
   }
 
-  function drawRarityRunes(d, rcol, now) {
-    if (d.rr < 1) return;
+  // ── 레어리티 표시: 받침대(색) + 별 배지(1~6개) + 등급별로 강해지는 효과 ──
+  // 0 일반: 맨 돌 받침 / 1 마법: 색 받침 / 2 희귀: + 금테·회전 룬 / 3 전설: + 발광·불씨
+  // 4 고유: + 빛기둥·궤도 광구 / 5 신화: + 무지개 후광·왕관 링
+  function drawDaisSprite(g, rr, rcol, cell) {
+    const R = cell * 0.42, ry = R * 0.42, h = 5 + rr * 0.6;
     const rgb = hexToRgbStr(rcol);
-    ctx.save();
-    ctx.translate(0, d.B + 1); ctx.scale(1, 0.42);
-    ctx.globalCompositeOperation = "lighter";
-    const R = d.cell * 0.43;
-    if (d.rr >= 4) {
-      const pulse = 0.5 + 0.5 * Math.sin(now * 2.6);
-      const gr = ctx.createRadialGradient(0, 0, R * 0.3, 0, 0, R);
-      gr.addColorStop(0, `rgba(${rgb},0)`); gr.addColorStop(1, `rgba(${rgb},${0.12 + 0.12 * pulse})`);
-      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+    // 그림자
+    ell(g, 2, h + 2, R * 1.04, ry * 1.04); g.fillStyle = "rgba(0,0,0,0.38)"; g.fill();
+    // 옆면
+    const side = g.createLinearGradient(-R, 0, R, 0);
+    if (rr === 0) { side.addColorStop(0, "#8e8676"); side.addColorStop(1, "#4d473d"); }
+    else { side.addColorStop(0, hexAdj(rcol, -40)); side.addColorStop(0.5, hexAdj(rcol, -95)); side.addColorStop(1, hexAdj(rcol, -140)); }
+    g.beginPath(); g.ellipse(0, 0, R, ry, 0, 0, Math.PI); g.lineTo(-R, h); g.ellipse(0, h, R, ry, 0, Math.PI, 0, true); g.closePath();
+    g.beginPath(); g.moveTo(-R, 0); g.lineTo(-R, h); g.ellipse(0, h, R, ry, 0, Math.PI, 0, true); g.lineTo(R, 0); g.ellipse(0, 0, R, ry, 0, 0, Math.PI); g.closePath();
+    g.fillStyle = side; g.fill(); g.strokeStyle = "rgba(20,14,8,0.8)"; g.lineWidth = 1; g.stroke();
+    // 윗면
+    const top = g.createRadialGradient(0, -ry * 0.3, R * 0.1, 0, 0, R);
+    if (rr === 0) { top.addColorStop(0, "#b9b2a1"); top.addColorStop(1, "#8a8372"); }
+    else { top.addColorStop(0, `rgba(${rgb},0.95)`); top.addColorStop(0.65, hexAdj(rcol, -45)); top.addColorStop(1, hexAdj(rcol, -100)); }
+    ell(g, 0, 0, R, ry); g.fillStyle = top; g.fill();
+    // 판석 줄눈 (일반) / 문양 (그 이상)
+    g.save(); ell(g, 0, 0, R, ry); g.clip();
+    g.strokeStyle = rr === 0 ? "rgba(50,44,36,0.45)" : "rgba(255,255,255,0.28)"; g.lineWidth = 0.8;
+    for (let i = 0; i < 8; i++) { const an = i * Math.PI / 4; g.beginPath(); g.moveTo(Math.cos(an) * R * 0.55, Math.sin(an) * ry * 0.55); g.lineTo(Math.cos(an) * R, Math.sin(an) * ry); g.stroke(); }
+    ell(g, 0, 0, R * 0.55, ry * 0.55); g.stroke();
+    g.restore();
+    // 테두리: 희귀 이상 금테, 전설 이상 이중 금테
+    ell(g, 0, 0, R, ry);
+    g.strokeStyle = rr >= 2 ? "#f1cf6a" : rr === 1 ? hexAdj(rcol, 40) : "rgba(40,34,26,0.8)";
+    g.lineWidth = rr >= 2 ? 2 : 1.2; g.stroke();
+    if (rr >= 3) { ell(g, 0, h, R, ry); g.strokeStyle = "#c9a14a"; g.lineWidth = 1.4; g.stroke(); }
+    if (rr >= 2) {
+      // 앞쪽 보석 박힘
+      const gem = (x, y, s2) => { g.beginPath(); g.moveTo(x, y - s2); g.lineTo(x + s2 * 0.8, y); g.lineTo(x, y + s2); g.lineTo(x - s2 * 0.8, y); g.closePath();
+        g.fillStyle = rcol; g.fill(); g.strokeStyle = "#3a2410"; g.lineWidth = 0.8; g.stroke();
+        g.fillStyle = "rgba(255,255,255,0.7)"; g.beginPath(); g.arc(x - s2 * 0.2, y - s2 * 0.35, s2 * 0.25, 0, Math.PI * 2); g.fill(); };
+      gem(0, ry + h * 0.5, 3.2 + rr * 0.3);
+      if (rr >= 3) { gem(-R * 0.72, ry * 0.7 + h * 0.5, 2.6); gem(R * 0.72, ry * 0.7 + h * 0.5, 2.6); }
     }
-    ctx.strokeStyle = `rgba(${rgb},${0.30 + d.rr * 0.08})`; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.stroke();
-    if (d.rr >= 2) {
-      ctx.setLineDash([5, 7]); ctx.lineDashOffset = -now * 18;
-      ctx.beginPath(); ctx.arc(0, 0, R * 0.84, 0, Math.PI * 2); ctx.stroke();
-      ctx.setLineDash([]);
+  }
+
+  function drawStar(g, x, y, ro, ri) {
+    g.beginPath();
+    for (let i = 0; i < 10; i++) { const an = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? ri : ro; g.lineTo(x + Math.cos(an) * rad, y + Math.sin(an) * rad); }
+    g.closePath();
+  }
+
+  function drawStarBadgeSprite(g, rr, rcol) {
+    const n = rr + 1, sp = 8.2, w = n * sp + 7, hh = 11;
+    const x0 = -w / 2;
+    g.fillStyle = "rgba(0,0,0,0.45)"; roundRect(g, x0 + 1, -hh / 2 + 1.5, w, hh, 5); g.fill();
+    const bg = g.createLinearGradient(0, -hh / 2, 0, hh / 2);
+    bg.addColorStop(0, "#3b2614"); bg.addColorStop(1, "#1d120a");
+    g.fillStyle = bg; roundRect(g, x0, -hh / 2, w, hh, 5); g.fill();
+    g.strokeStyle = rr >= 2 ? "#e6be5a" : rr === 1 ? hexAdj(rcol, -20) : "#6f6556"; g.lineWidth = 1; roundRect(g, x0, -hh / 2, w, hh, 5); g.stroke();
+    for (let i = 0; i < n; i++) {
+      const x = x0 + 3.5 + sp * (i + 0.5);
+      drawStar(g, x, 0.3, 4.1, 1.75);
+      g.fillStyle = rcol; g.fill();
+      g.strokeStyle = "rgba(20,10,4,0.85)"; g.lineWidth = 0.7; g.stroke();
+      drawStar(g, x - 0.4, -0.5, 1.8, 0.8); g.fillStyle = "rgba(255,255,255,0.55)"; g.fill();
     }
-    if (d.rr >= 3) {
-      ctx.rotate(now * 0.4);
-      for (let i = 0; i < 8; i++) {
-        const a = i * Math.PI / 4;
-        ctx.save(); ctx.translate(Math.cos(a) * R * 0.92, Math.sin(a) * R * 0.92); ctx.rotate(a);
-        ctx.beginPath(); ctx.moveTo(-3, -3); ctx.lineTo(0, 3); ctx.lineTo(3, -3); ctx.moveTo(0, -4); ctx.lineTo(0, 3); ctx.stroke();
+  }
+
+  // 타워 뒤쪽(받침대 + 빛기둥 + 회전 룬)
+  function drawRarityBack(d, rcol, now) {
+    const rr = d.rr, cell = d.cell, R = cell * 0.42, ry = R * 0.42, dy = d.B + 3;
+    const rgb = hexToRgbStr(rcol);
+    // 바닥 발광 (전설+)
+    if (rr >= 3) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 2.4);
+      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.translate(0, dy); ctx.scale(1, 0.42);
+      const gr = ctx.createRadialGradient(0, 0, R * 0.6, 0, 0, R * 1.45);
+      gr.addColorStop(0, `rgba(${rgb},${0.30 + 0.15 * pulse})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, R * 1.45, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+    blitSprite(getSprite(`dais|${rr}|${cell}`, cell * 0.5, (g) => drawDaisSprite(g, rr, rcol, cell)), 0, dy);
+    // 회전 룬 링 (희귀+)
+    if (rr >= 2) {
+      ctx.save(); ctx.translate(0, dy); ctx.scale(1, 0.42); ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `rgba(${rgb},${0.55 + rr * 0.07})`; ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]); ctx.lineDashOffset = -now * 22;
+      ctx.beginPath(); ctx.arc(0, 0, R * 0.80, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      if (rr >= 4) {
+        ctx.rotate(-now * 0.6);
+        for (let i = 0; i < 6; i++) {
+          const an = i * Math.PI / 3; ctx.save(); ctx.translate(Math.cos(an) * R * 0.68, Math.sin(an) * R * 0.68); ctx.rotate(an);
+          ctx.beginPath(); ctx.moveTo(-3, -3); ctx.lineTo(0, 3); ctx.lineTo(3, -3); ctx.moveTo(0, -4); ctx.lineTo(0, 3); ctx.stroke(); ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+    // 빛기둥 (고유+)
+    if (rr >= 4) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 3.1);
+      const top = -cell * (rr >= 5 ? 0.95 : 0.75), bw = d.W * (rr >= 5 ? 1.9 : 1.5);
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      const lg = ctx.createLinearGradient(0, dy, 0, top);
+      lg.addColorStop(0, `rgba(${rgb},${0.34 + 0.14 * pulse})`); lg.addColorStop(1, `rgba(${rgb},0)`);
+      ctx.fillStyle = lg;
+      ctx.beginPath(); ctx.moveTo(-bw, dy); ctx.lineTo(-bw * 0.55, top); ctx.lineTo(bw * 0.55, top); ctx.lineTo(bw, dy); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 타워 앞쪽(불씨/광구/후광 + 별 배지)
+  function drawRarityFront(d, rcol, now, seed) {
+    const rr = d.rr, cell = d.cell, R = cell * 0.42;
+    const rgb = hexToRgbStr(rcol);
+    // 떠오르는 불씨 (전설+)
+    if (rr >= 3 && state.vfxEnabled !== false) {
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      const n = rr >= 5 ? 7 : rr >= 4 ? 5 : 4;
+      for (let i = 0; i < n; i++) {
+        const t = (now * 0.55 + i / n + seed * 0.013) % 1;
+        const x = Math.sin(i * 2.4 + seed) * R * 0.75 + Math.sin(now * 2 + i) * 2;
+        const y = d.B - t * cell * 0.62;
+        const a = Math.sin(t * Math.PI) * 0.9;
+        ctx.fillStyle = `rgba(${rgb},${a})`; ctx.beginPath(); ctx.arc(x, y, 1.4 + (1 - t) * 1.2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+    // 궤도 광구 (고유+)
+    if (rr >= 4) {
+      const n = rr >= 5 ? 3 : 2;
+      for (let i = 0; i < n; i++) {
+        const an = now * 1.8 + i * Math.PI * 2 / n;
+        const x = Math.cos(an) * R * 0.95, y = d.T * 0.4 + Math.sin(an) * R * 0.32;
+        if (Math.sin(an) < 0) continue; // 뒤쪽 반바퀴는 탑에 가려짐 (앞쪽만)
+        ctx.save(); ctx.globalCompositeOperation = "lighter";
+        const og = ctx.createRadialGradient(x, y, 0, x, y, 7);
+        og.addColorStop(0, "rgba(255,255,255,0.95)"); og.addColorStop(0.35, `rgba(${rgb},0.85)`); og.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = og; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
     }
-    ctx.restore();
+    // 신화: 머리 위 회전 왕관 링
+    if (rr >= 5) {
+      const cy = d.T - cell * (d.mage ? 0.42 : 0.2);
+      ctx.save(); ctx.translate(0, cy); ctx.scale(1, 0.38); ctx.globalCompositeOperation = "lighter";
+      const hue = (now * 60) % 360;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = `hsla(${hue},90%,72%,0.85)`;
+      ctx.beginPath(); ctx.arc(0, 0, d.W * 1.05, 0, Math.PI * 2); ctx.stroke();
+      ctx.rotate(now * 1.2);
+      for (let i = 0; i < 6; i++) {
+        const an = i * Math.PI / 3;
+        ctx.fillStyle = `hsla(${(hue + i * 60) % 360},95%,75%,0.95)`;
+        ctx.beginPath(); ctx.arc(Math.cos(an) * d.W * 1.05, Math.sin(an) * d.W * 1.05, 2.6, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+    // 별 배지 (항상)
+    blitSprite(getSprite(`stars|${rr}`, 34, (g) => drawStarBadgeSprite(g, rr, rcol)), 0, d.B + cell * 0.145);
   }
 
   function drawTowerFull(u, d, now, kick, withRunes = true) {
     const rcol = rarityColor(u.itemRarity);
-    if (withRunes) drawRarityRunes(d, rcol, now);
+    if (withRunes) drawRarityBack(d, rcol, now);
     blitSprite(getSprite(`tb|${u.type}|${d.rr}|${d.cell}`, d.cell * 0.58, (g) => drawTowerBody(g, d, rcol)), 0, 0);
     if (!d.mage) {
       ctx.save(); ctx.translate(0, d.T - 2.5);
@@ -4175,6 +4300,7 @@ export async function initEngine() {
     } else {
       drawMageOrb(u, d, now);
     }
+    if (withRunes) drawRarityFront(d, rcol, now, u.animSeed ?? 0);
   }
 
   function drawUnits() {
