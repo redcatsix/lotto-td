@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - claude/hopeful-babbage-59y3a4
   workflow_dispatch:
 
 jobs:
