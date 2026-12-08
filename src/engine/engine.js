@@ -812,24 +812,24 @@ export async function initEngine() {
     } else {
       const aps = 1 / unit.cooldown;
       lines.push(`공격력: ${unit.damage}`);
-      lines.push(`공속: ${aps.toFixed(2)}/s (쿨: ${unit.cooldown.toFixed(2)}s)`);
+      lines.push(`공격 속도: 초당 ${aps.toFixed(2)}회 (${unit.cooldown.toFixed(2)}초마다)`);
       lines.push(`사거리: ${fmtCells(unit.rangeCells)}`);
-      lines.push(`관통: ${Number(unit.penetration||0).toFixed(1)}`);
-      lines.push(`우선: ${targetPriorityName(unit.targetPriority)}`);
-      lines.push(`치명: ${(unit.critChance*100).toFixed(1)}% / x${unit.critMult.toFixed(2)}`);
+      lines.push(`방어 관통: ${Number(unit.penetration||0).toFixed(1)}`);
+      lines.push(`공격 대상: ${targetPriorityName(unit.targetPriority)}`);
+      lines.push(`치명타: 확률 ${(unit.critChance*100).toFixed(1)}% / 피해 x${unit.critMult.toFixed(2)}`);
     }
     if (!unit.isSupport) {
-      if (unit.multiShots > 0) lines.push(`멀티샷: +${unit.multiShots}`);
-      if (unit.ricochet > 0) lines.push(`연쇄: +${unit.ricochet} (감쇠: ${(unit.ricochetFactor*100).toFixed(0)}%)`);
-      if (unit.blastRadiusCells > 0) lines.push(`폭발: ${fmtCells(unit.blastRadiusCells)} / 스플래시 ${(unit.splashMul*100).toFixed(0)}%`);
-      if (unit.slowDuration > 0) lines.push(`둔화: ${unit.slowDuration.toFixed(1)}s / x${unit.slowFactor.toFixed(2)}`);
-      if (unit.executeBonus > 0) lines.push(`처형: +${Math.round(unit.executeBonus*100)}%`);
-      if (unit.pressureDmg > 0) lines.push(`압박: 최대 +${Math.round(unit.pressureDmg*100)}%`);
-      if (unit.maxHpPctDmg > 0) lines.push(`최대체력 비례: +${fmtPct01(unit.maxHpPctDmg)}`);
-      if (unit.igniteChance > 0) lines.push(`🔥 점화: ${Math.round(unit.igniteChance*100)}% / 틱 ${Math.round(unit.igniteDmgRatio*100)}%`);
-      if (unit.curseDmgMul > 0) lines.push(`💀 저주: ${Math.round(unit.curseChance*100)}% / +${Math.round(unit.curseDmgMul*100)}% 증폭`);
-      if (unit.doubleStrikeChance > 0) lines.push(`⚡ 연격: ${Math.round(unit.doubleStrikeChance*100)}%`);
-      if (unit.pierce > 0) lines.push(`🎯 관통: +${unit.pierce}`);
+      if (unit.multiShots > 0) lines.push(`동시 공격 대상: +${unit.multiShots}`);
+      if (unit.ricochet > 0) lines.push(`튕김: ${unit.ricochet}번 (튕길 때마다 피해 ${(unit.ricochetFactor*100).toFixed(0)}%)`);
+      if (unit.blastRadiusCells > 0) lines.push(`폭발: 범위 ${fmtCells(unit.blastRadiusCells)} / 주변 피해 ${(unit.splashMul*100).toFixed(0)}%`);
+      if (unit.slowDuration > 0) lines.push(`둔화: ${unit.slowDuration.toFixed(1)}초 / 이동속도 -${Math.round((1-unit.slowFactor)*100)}%`);
+      if (unit.executeBonus > 0) lines.push(`마무리 일격: 체력 35% 이하 적 피해 +${Math.round(unit.executeBonus*100)}%`);
+      if (unit.pressureDmg > 0) lines.push(`성벽 수호: 성에 가까운 적 피해 최대 +${Math.round(unit.pressureDmg*100)}%`);
+      if (unit.maxHpPctDmg > 0) lines.push(`적중 시 적 최대 체력의 ${fmtPct01(unit.maxHpPctDmg)} 추가 피해`);
+      if (unit.igniteChance > 0) lines.push(`🔥 불태움: ${Math.round(unit.igniteChance*100)}% 확률 / 3초간 공격력의 ${Math.round(unit.igniteDmgRatio*600)}%`);
+      if (unit.curseDmgMul > 0) lines.push(`💀 저주: ${Math.round(unit.curseChance*100)}% 확률 / 받는 피해 +${Math.round(unit.curseDmgMul*100)}%`);
+      if (unit.doubleStrikeChance > 0) lines.push(`⚡ 연속 공격: ${Math.round(unit.doubleStrikeChance*100)}% 확률`);
+      if (unit.pierce > 0) lines.push(`🎯 꿰뚫기: 뒤쪽 적 ${unit.pierce}명`);
       if (unit.magSize > 0) lines.push(`탄창: ${unit.magAmmo}/${unit.magSize} / 재장전 ${unit.reloadTime.toFixed(1)}s`);
       if (unit.overheatMax > 0) lines.push(`과열: ${unit.overheatShots}/${unit.overheatMax} / 냉각 ${unit.overheatCool.toFixed(1)}s`);
       if (unit.auraOn) lines.push(`오라 버프 ON: 사거리 x${unit.auraRangeMul.toFixed(2)} / 치명 x${unit.auraCritChanceMul.toFixed(2)}`);
@@ -1728,22 +1728,31 @@ export async function initEngine() {
   function formatEffect(eff, lv) {
     if (!eff) return "";
     if (eff.kind === "MULTI") return eff.effects.map(e => formatEffect(e, lv)).join(" · ");
-    const pct = ["DMG_PCT","BOSS_DMG_PCT","ELITE_DMG_PCT","PRESSURE_DMG_PCT",
-                 "EXECUTE_DMG_PCT","HOT_ASPD_ADD","HOT_CRIT_ADD","CD_REDUCE_PCT",
-                 "MULTI_HIT_CHANCE","RARITY_UP_ADD","REROLL_REFUND_CHANCE",
-                 "BOSS_EXTRA_LEGEND_CHANCE","MYTHIC_JACKPOT_CHANCE"];
-    const kindLabel = {
-      DMG_PCT:"공격력",BOSS_DMG_PCT:"보스피해",ELITE_DMG_PCT:"엘리트피해",
-      PRESSURE_DMG_PCT:"압박피해",EXECUTE_DMG_PCT:"처형피해",
-      HOT_ASPD_ADD:"HOT공속",HOT_CRIT_ADD:"HOT치명",CD_REDUCE_PCT:"쿨다운감소",
-      MULTI_HIT_CHANCE:"다중공격",CRIT_CHANCE_ADD:"치명확률",CRIT_MULT_ADD:"치명배율",
-      PEN_ADD:"관통",CORE_HP_ADD:"코어HP",START_COMMON_ADD:"일반티켓",
-      START_RARE_ADD:"레어티켓",RARITY_UP_ADD:"등급업",REROLL_REFUND_CHANCE:"환급확률",
-      BOSS_EXTRA_LEGEND_CHANCE:"보스전설",MYTHIC_JACKPOT_CHANCE:"신화잭팟",
-    }[eff.kind] || eff.kind;
     const val = eff.value * (lv || 1);
-    const fmt = pct.includes(eff.kind) ? `${(val*100).toFixed(2)}%` : `+${val.toFixed(2)}`;
-    return `${kindLabel} ${fmt}`;
+    const p = (x) => { const v = Math.round(x * 1000) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
+    const n = (x) => Number.isInteger(x) ? String(x) : x.toFixed(1);
+    switch (eff.kind) {
+      case "DMG_PCT":                  return `모든 타워 공격력 +${p(val)}%`;
+      case "BOSS_DMG_PCT":             return `보스에게 주는 피해 +${p(val)}%`;
+      case "ELITE_DMG_PCT":            return `정예에게 주는 피해 +${p(val)}%`;
+      case "PRESSURE_DMG_PCT":         return `성에 가까운 적에게 피해 +${p(val)}%`;
+      case "EXECUTE_DMG_PCT":          return `체력 35% 이하인 적에게 피해 +${p(val)}%`;
+      case "CRIT_CHANCE_ADD":          return `치명타 확률 +${p(val)}%`;
+      case "CRIT_MULT_ADD":            return `치명타 피해 +${p(val)}%`;
+      case "HOT_ASPD_ADD":             return `HOT ZONE 공격 속도 +${p(val)}%`;
+      case "HOT_CRIT_ADD":             return `HOT ZONE 치명타 확률 +${p(val)}%`;
+      case "CD_REDUCE_PCT":            return `공격 속도 +${p(val)}%`;
+      case "MULTI_HIT_CHANCE":         return `${p(val)}% 확률로 추가 타격`;
+      case "PEN_ADD":                  return `방어 관통 +${n(val)}`;
+      case "CORE_HP_ADD":              return `성채 체력 +${n(val)}`;
+      case "START_COMMON_ADD":         return `시작 시 일반 티켓 +${n(val)}`;
+      case "START_RARE_ADD":           return `시작 시 레어 티켓 +${n(val)}`;
+      case "RARITY_UP_ADD":            return `뽑기 시 ${p(val)}% 확률로 한 등급 상승`;
+      case "REROLL_REFUND_CHANCE":     return `옵션 변경 시 ${p(val)}% 확률로 티켓 환급`;
+      case "BOSS_EXTRA_LEGEND_CHANCE": return `보스 처치 시 ${p(val)}% 확률로 전설 티켓 +1`;
+      case "MYTHIC_JACKPOT_CHANCE":    return `신화 타워 획득 시 ${p(val)}% 확률로 전설 티켓 +1`;
+      default:                         return `${eff.kind} +${n(val)}`;
+    }
   }
 
   function nodeIconDataURL(nd) {

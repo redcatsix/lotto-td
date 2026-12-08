@@ -360,32 +360,32 @@ export function targetPriorityName(v) {
 export function optionKindName(kind) {
   switch (kind) {
     case OPTION_KIND.DMG_PCT: return "공격력";
-    case OPTION_KIND.ASPD_PCT: return "공격속도";
+    case OPTION_KIND.ASPD_PCT: return "공격 속도";
 
-    case OPTION_KIND.TARGET_PRIORITY: return "우선순위";
+    case OPTION_KIND.TARGET_PRIORITY: return "공격 대상";
 
     case OPTION_KIND.CRIT_CHANCE: return "치명타 확률";
-    case OPTION_KIND.CRIT_MULT: return "치명타 배율";
+    case OPTION_KIND.CRIT_MULT: return "치명타 피해";
 
-    case OPTION_KIND.MULTISHOT: return "멀티샷";
+    case OPTION_KIND.MULTISHOT: return "동시 공격";
 
-    case OPTION_KIND.RICOCHET: return "연쇄";
-    case OPTION_KIND.RICOCHET_POWER: return "연쇄 위력";
+    case OPTION_KIND.RICOCHET: return "튕김";
+    case OPTION_KIND.RICOCHET_POWER: return "튕김 피해";
 
-    case OPTION_KIND.BLAST_RADIUS: return "폭발 반경";
-    case OPTION_KIND.SPLASH_MUL: return "스플래시 피해";
+    case OPTION_KIND.BLAST_RADIUS: return "폭발 범위";
+    case OPTION_KIND.SPLASH_MUL: return "폭발 피해";
 
-    case OPTION_KIND.SLOW_DURATION: return "둔화 지속";
+    case OPTION_KIND.SLOW_DURATION: return "둔화 시간";
     case OPTION_KIND.SLOW_POWER: return "둔화 강도";
 
-    case OPTION_KIND.EXECUTE_PCT: return "처형";
-    case OPTION_KIND.PRESSURE_DMG: return "압박 추가피해";
-    case OPTION_KIND.MAXHP_PCT_DMG: return "최대체력 비례";
+    case OPTION_KIND.EXECUTE_PCT: return "마무리 일격";
+    case OPTION_KIND.PRESSURE_DMG: return "성벽 수호";
+    case OPTION_KIND.MAXHP_PCT_DMG: return "최대 체력 비례 피해";
 
-    case OPTION_KIND.IGNITE: return "점화";
+    case OPTION_KIND.IGNITE: return "불태움";
     case OPTION_KIND.CURSE: return "저주";
-    case OPTION_KIND.DOUBLE_STRIKE: return "연격";
-    case OPTION_KIND.PIERCE: return "관통";
+    case OPTION_KIND.DOUBLE_STRIKE: return "연속 공격";
+    case OPTION_KIND.PIERCE: return "꿰뚫기";
 
     default: return "옵션";
   }
@@ -394,32 +394,32 @@ export function optionKindName(kind) {
 export function optionDescription(kind) {
   switch (kind) {
     case OPTION_KIND.DMG_PCT: return "기본 공격력이 증가합니다.";
-    case OPTION_KIND.ASPD_PCT: return "공격 쿨다운이 감소합니다.";
+    case OPTION_KIND.ASPD_PCT: return "공격 간격이 짧아져 더 자주 공격합니다.";
 
     case OPTION_KIND.TARGET_PRIORITY: return "공격할 타겟의 우선순위를 변경합니다.";
 
     case OPTION_KIND.CRIT_CHANCE: return "치명타 확률이 증가합니다. (확률 요소는 치명타만)";
-    case OPTION_KIND.CRIT_MULT: return "치명타 피해 배율이 증가합니다.";
+    case OPTION_KIND.CRIT_MULT: return "치명타가 터졌을 때 피해가 더 커집니다.";
 
-    case OPTION_KIND.MULTISHOT: return "추가 타겟을 동시에 공격합니다.";
+    case OPTION_KIND.MULTISHOT: return "한 번에 여러 적을 동시에 공격합니다.";
 
-    case OPTION_KIND.RICOCHET: return "공격이 주변 적에게 연쇄됩니다.";
-    case OPTION_KIND.RICOCHET_POWER: return "연쇄 피해 감쇠가 줄어듭니다.(더 아픔)";
+    case OPTION_KIND.RICOCHET: return "공격이 맞은 뒤 근처의 다른 적에게 튕겨 갑니다.";
+    case OPTION_KIND.RICOCHET_POWER: return "튕겨 간 공격의 피해가 덜 줄어듭니다.";
 
-    case OPTION_KIND.BLAST_RADIUS: return "폭발 반경(칸)이 증가합니다.";
-    case OPTION_KIND.SPLASH_MUL: return "스플래시 피해 비율이 증가합니다.";
+    case OPTION_KIND.BLAST_RADIUS: return "폭발이 닿는 범위(칸)가 넓어집니다.";
+    case OPTION_KIND.SPLASH_MUL: return "폭발에 휘말린 주변 적이 받는 피해가 커집니다.";
 
-    case OPTION_KIND.SLOW_DURATION: return "둔화 지속시간이 증가합니다.";
-    case OPTION_KIND.SLOW_POWER: return "둔화 강도가 증가합니다.(더 느려짐)";
+    case OPTION_KIND.SLOW_DURATION: return "적이 느려진 상태가 더 오래갑니다.";
+    case OPTION_KIND.SLOW_POWER: return "둔화된 적이 더 느려집니다.";
 
-    case OPTION_KIND.EXECUTE_PCT: return "체력 낮은 적에게 추가 피해를 줍니다.";
-    case OPTION_KIND.PRESSURE_DMG: return "적이 경로를 더 진행할수록 추가 피해(최대치).";
-    case OPTION_KIND.MAXHP_PCT_DMG: return "적 최대체력 비례 추가 피해.";
+    case OPTION_KIND.EXECUTE_PCT: return "체력이 35% 이하로 떨어진 적에게 추가 피해를 줍니다.";
+    case OPTION_KIND.PRESSURE_DMG: return "성 가까이 다가온 적일수록 더 큰 피해를 줍니다. 돌격 중인 적은 최대치.";
+    case OPTION_KIND.MAXHP_PCT_DMG: return "맞힐 때마다 적 최대 체력의 일정 비율만큼 추가 피해. 보스에게 강력합니다.";
 
-    case OPTION_KIND.IGNITE: return "적중 시 확률로 화염을 점화. 0.5초마다 추가 피해(타워 공격력 비례).";
-    case OPTION_KIND.CURSE: return "적중 시 확률로 저주 부여. 저주 상태의 적은 모든 피해를 더 받음.";
-    case OPTION_KIND.DOUBLE_STRIKE: return "매 공격마다 확률로 75% 위력의 즉시 추가 공격 발동.";
-    case OPTION_KIND.PIERCE: return "같은 방향(±30°)의 추가 적을 완전 피해로 관통 타격.";
+    case OPTION_KIND.IGNITE: return "맞힌 적에게 확률로 불을 붙여 3초간 지속 피해를 줍니다.";
+    case OPTION_KIND.CURSE: return "맞힌 적에게 확률로 저주를 걸어, 모든 공격에서 받는 피해가 늘어납니다.";
+    case OPTION_KIND.DOUBLE_STRIKE: return "공격할 때 확률로 즉시 한 번 더(75% 위력) 공격합니다.";
+    case OPTION_KIND.PIERCE: return "공격이 같은 방향(±30°)의 뒤쪽 적까지 꿰뚫습니다.";
 
     default: return "";
   }
@@ -859,88 +859,39 @@ if (remain.length < slots) {
   return options;
 }
 
-// D2 스타일 등급 접두사 — rarityName 대신 사용
-const OPTION_AFFIX_PREFIX = {
-  [ITEM_RARITY.NORMAL]:    "날카로운",
-  [ITEM_RARITY.MAGIC]:     "강화된",
-  [ITEM_RARITY.RARE]:      "잔혹한",
-  [ITEM_RARITY.LEGENDARY]: "파멸의",
-  [ITEM_RARITY.UNIQUE]:    "신성한",
-  [ITEM_RARITY.MYTHIC]:    "절대자의",
+// D2 스타일 옵션 문구: 수치와 효과를 한 줄에 바로 읽히게.
+// 옵션 등급은 접두사 대신 글자색(rarityColor)으로 표시합니다.
+const pct = (x) => Math.round(x * 100);
+const pct1 = (x) => {
+  const v = Math.round(x * 1000) / 10;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
 };
 
 export function formatOption(opt) {
-  const prefix = OPTION_AFFIX_PREFIX[opt.rarity] ?? rarityName(opt.rarity);
   const k = opt.kind;
   const v = opt.value;
-
-  // int
-  if (k === OPTION_KIND.MULTISHOT || k === OPTION_KIND.RICOCHET || k === OPTION_KIND.PIERCE) {
-    return `${prefix} ${optionKindName(k)} +${v}`;
+  switch (k) {
+    case OPTION_KIND.DMG_PCT:         return `공격력 +${pct(v)}%`;
+    case OPTION_KIND.ASPD_PCT:        return `공격 속도 +${pct(v)}%`;
+    case OPTION_KIND.CRIT_CHANCE:     return `치명타 확률 +${pct1(v)}%`;
+    case OPTION_KIND.CRIT_MULT:       return `치명타 피해 +${pct(v)}%`;
+    case OPTION_KIND.TARGET_PRIORITY: return `공격 대상: ${targetPriorityName(v)}`;
+    case OPTION_KIND.MULTISHOT:       return `동시 공격 대상 +${v}`;
+    case OPTION_KIND.RICOCHET:        return `공격이 적에게 ${v}번 더 튕김`;
+    case OPTION_KIND.RICOCHET_POWER:  return `튕긴 공격의 피해 +${pct(v)}%`;
+    case OPTION_KIND.BLAST_RADIUS:    return `폭발 범위 +${v.toFixed(1)}칸`;
+    case OPTION_KIND.SPLASH_MUL:      return `폭발 피해 +${pct(v)}% (주변 적)`;
+    case OPTION_KIND.SLOW_DURATION:   return `둔화 지속시간 +${v.toFixed(1)}초`;
+    case OPTION_KIND.SLOW_POWER:      return `적 이동속도 감소 +${pct(v)}%`;
+    case OPTION_KIND.EXECUTE_PCT:     return `체력 35% 이하인 적에게 피해 +${pct(v)}%`;
+    case OPTION_KIND.PRESSURE_DMG:    return `성에 가까운 적일수록 피해 증가 (최대 +${pct(v)}%)`;
+    case OPTION_KIND.MAXHP_PCT_DMG:   return `적중 시 적 최대 체력의 ${pct1(v)}% 추가 피해`;
+    case OPTION_KIND.IGNITE:          return `적중 시 ${pct(v[0])}% 확률로 3초간 불태움 (공격력의 ${pct(v[1] * 6)}%)`;
+    case OPTION_KIND.CURSE:           return `적중 시 ${pct(v[0])}% 확률로 저주 (받는 피해 +${pct(v[1])}%)`;
+    case OPTION_KIND.DOUBLE_STRIKE:   return `${pct(v)}% 확률로 한 번 더 공격 (75% 위력)`;
+    case OPTION_KIND.PIERCE:          return `뒤쪽 적 ${v}명까지 꿰뚫음`;
+    default:                          return optionKindName(k);
   }
-
-  // sec
-  if (k === OPTION_KIND.SLOW_DURATION) {
-    return `${prefix} ${optionKindName(k)} +${v.toFixed(1)}초`;
-  }
-
-  // target priority
-  if (k === OPTION_KIND.TARGET_PRIORITY) {
-    return `${prefix} ${optionKindName(k)}: ${targetPriorityName(v)}`;
-  }
-
-  // cells
-  if (k === OPTION_KIND.BLAST_RADIUS) {
-    return `${prefix} ${optionKindName(k)} +${v.toFixed(1)}칸`;
-  }
-
-  // ricochet power / slow power
-  if (k === OPTION_KIND.RICOCHET_POWER || k === OPTION_KIND.SLOW_POWER) {
-    return `${prefix} ${optionKindName(k)} +${Math.round(v * 100)}%`;
-  }
-
-  // pressure dmg (max)
-  if (k === OPTION_KIND.PRESSURE_DMG) {
-    return `${prefix} ${optionKindName(k)} 최대 +${Math.round(v * 100)}%`;
-  }
-
-  // IGNITE: value[0]=확률, value[1]=틱당비율
-  if (k === OPTION_KIND.IGNITE) {
-    const chance = Math.round(v[0] * 100);
-    const dps = Math.round(v[1] * 100);
-    return `${prefix} ${optionKindName(k)} ${chance}% (틱당 ${dps}%)`;
-  }
-
-  // CURSE: value[0]=확률, value[1]=피해증폭
-  if (k === OPTION_KIND.CURSE) {
-    const chance = Math.round(v[0] * 100);
-    const amp = Math.round(v[1] * 100);
-    return `${prefix} ${optionKindName(k)} ${chance}% (+${amp}% 피해증폭)`;
-  }
-
-  // DOUBLE_STRIKE
-  if (k === OPTION_KIND.DOUBLE_STRIKE) {
-    return `${prefix} ${optionKindName(k)} ${Math.round(v * 100)}%`;
-  }
-
-  // %
-  if (
-    k === OPTION_KIND.DMG_PCT ||
-    k === OPTION_KIND.ASPD_PCT ||
-    k === OPTION_KIND.CRIT_CHANCE ||
-    k === OPTION_KIND.SPLASH_MUL ||
-    k === OPTION_KIND.EXECUTE_PCT ||
-    k === OPTION_KIND.MAXHP_PCT_DMG
-  ) {
-    return `${prefix} ${optionKindName(k)} +${Math.round(v * 100)}%`;
-  }
-
-  // crit mult
-  if (k === OPTION_KIND.CRIT_MULT) {
-    return `${prefix} ${optionKindName(k)} +${v.toFixed(2)}배`;
-  }
-
-  return `${prefix} ${optionKindName(k)}`;
 }
 
 export function createUnit(unitType, itemRarity, options, cell, pxPerCell) {
