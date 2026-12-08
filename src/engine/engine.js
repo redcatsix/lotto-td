@@ -1867,8 +1867,18 @@ export async function initEngine() {
   function confirmHighRarityReroll(actionName, unit, extraCostText="") {
     const isHigh = rarityRank(unit.itemRarity) >= rarityRank(ITEM_RARITY.LEGENDARY);
     if (!isHigh) return true;
-    return window.confirm(`${rarityName(unit.itemRarity)} ${unit.name}\n\n정말 ${actionName} 하시겠습니까?${extraCostText?`\n${extraCostText}`:""}\n(되돌릴 수 없음)`);
+    // 브라우저 confirm 대신 "한 번 더 누르면 실행" (임베드/샌드박스 환경에서도 동작)
+    const now = performance.now();
+    const a = _rerollArm;
+    if (a.unit === unit && a.action === actionName && now - a.t < 3000) {
+      _rerollArm = { unit: null, action: "", t: 0 };
+      return true;
+    }
+    _rerollArm = { unit, action: actionName, t: now };
+    state.msg = { text: `${rarityName(unit.itemRarity)} ${actionName}: 한 번 더 누르면 실행${extraCostText ? ` (${extraCostText})` : ""}`, t: 2.4 };
+    return false;
   }
+  let _rerollArm = { unit: null, action: "", t: 0 };
 
   // ---------------- Units actions ----------------
 
